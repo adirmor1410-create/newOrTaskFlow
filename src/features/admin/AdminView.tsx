@@ -1,5 +1,8 @@
+import { ShutdownModal } from '../../components/ShutdownModal';
 import { useState, useEffect } from 'react';
 import {
+  AlertCircle,
+  ArrowRightLeft,
   Check,
   Crown,
   Database,
@@ -8,7 +11,9 @@ import {
   LockOpen,
   Mail,
   Pencil,
+  Power,
   Plus,
+  Search,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -73,6 +78,8 @@ export function AdminView({
   onResetData,
 }: AdminViewProps) {
   const [activeTab, setActiveTab] = useState<'users' | 'teams'>('users');
+  const [teamSearchQuery, setTeamSearchQuery] = useState('');
+  const [isShutdownModalOpen, setIsShutdownModalOpen] = useState(false);
 
   // SQLite DB Storage info
   const [storageInfo, setStorageInfo] = useState<{
@@ -209,6 +216,16 @@ export function AdminView({
               <span>איפוס נתונים לברירת מחדל</span>
             </button>
           )}
+          <button
+            type="button"
+            className="btn sm danger"
+            style={{ gap: 6, backgroundColor: '#DC2626', color: '#FFFFFF', borderColor: '#DC2626', cursor: 'pointer', marginInlineStart: onResetData ? '8px' : 'auto' }}
+            onClick={() => setIsShutdownModalOpen(true)}
+            title="סגירת שרת המערכת עבור כל המשתמשים"
+          >
+            <Power size={13} />
+            <span>כיבוי שרת (סגירה לכולם)</span>
+          </button>
         </div>
       </div>
 
@@ -426,119 +443,365 @@ export function AdminView({
       )}
 
       {/* Tab 2: Team Memberships */}
-      {activeTab === 'teams' && (
-        <div className="admin-tab-content">
-          <div className="admin-team-transfer-callout" style={{ marginBottom: 16 }}>
-            <span className="callout-icon">💡</span>
-            <div className="callout-content">
-              <strong>העברת עובדים בין צוותים:</strong>
-              <span>
-                {' '}צירוף או העברת עובד לצוות זה שומרת את כל משימות העבר שלו בצוות הקודם ובפרויקט המקורי. כעת ניתן יהיה לפתוח לו משימות חדשות בצוות זה.
-              </span>
-            </div>
-          </div>
-          <div className="team-memberships-grid">
-            {teams.map((team) => {
-              const teamMembers = users.filter((u) => team.member_user_ids.includes(u.id));
-              const availableUsers = users.filter((u) => !team.member_user_ids.includes(u.id) && u.is_active !== false);
-              const leadUser = users.find((u) => u.id === team.lead_user_id);
+      {activeTab === 'teams' && (() => {
+        const totalTeams = teams.length;
+        const activeUsers = users.filter((u) => u.is_active !== false && u.isActive !== false);
+        const assignedUserIds = new Set(teams.flatMap((t) => t.member_user_ids));
+        const assignedCount = activeUsers.filter((u) => assignedUserIds.has(u.id)).length;
+        const unassignedUsers = activeUsers.filter((u) => !assignedUserIds.has(u.id));
 
-              return (
-                <div key={team.id} className="team-membership-card">
-                  <div className="team-membership-head">
-                    <div className="team-head-left">
-                      <span className="team-color-badge" style={{ backgroundColor: team.color }} />
-                      <div>
-                        <h4>{team.name}</h4>
-                        <span className="meta">{team.description}</span>
+        const filteredTeams = teams.filter((t) => {
+          const q = teamSearchQuery.trim().toLowerCase();
+          if (!q) return true;
+          if (t.name.toLowerCase().includes(q)) return true;
+          if (t.description?.toLowerCase().includes(q)) return true;
+          const teamMemberNames = users
+            .filter((u) => t.member_user_ids.includes(u.id))
+            .map((u) => u.name.toLowerCase());
+          return teamMemberNames.some((name) => name.includes(q));
+        });
+
+        return (
+          <div className="admin-tab-content admin-teams-tab">
+            {/* Top KPI Stats Strip */}
+            <div className="teams-management-stats-strip">
+              <div className="team-stat-card">
+                <div className="stat-card-icon-badge" style={{ color: '#3B82F6', background: 'rgba(59, 130, 246, 0.12)' }}>
+                  <Shield size={20} />
+                </div>
+                <div className="stat-card-data">
+                  <span className="stat-card-number">{totalTeams}</span>
+                  <span className="stat-card-title">צוותים מוגדרים במערכת</span>
+                </div>
+              </div>
+
+              <div className="team-stat-card">
+                <div className="stat-card-icon-badge" style={{ color: '#10B981', background: 'rgba(16, 185, 129, 0.12)' }}>
+                  <UserCheck size={20} />
+                </div>
+                <div className="stat-card-data">
+                  <span className="stat-card-number">{assignedCount} / {activeUsers.length}</span>
+                  <span className="stat-card-title">עובדים משובצים בצוותים</span>
+                </div>
+              </div>
+
+              <div className={`team-stat-card ${unassignedUsers.length > 0 ? 'has-unassigned' : ''}`}>
+                <div
+                  className="stat-card-icon-badge"
+                  style={{
+                    color: unassignedUsers.length > 0 ? '#F59E0B' : '#10B981',
+                    background: unassignedUsers.length > 0 ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.12)',
+                  }}
+                >
+                  {unassignedUsers.length > 0 ? <AlertCircle size={20} /> : <Check size={20} />}
+                </div>
+                <div className="stat-card-data">
+                  <span className="stat-card-number">{unassignedUsers.length}</span>
+                  <span className="stat-card-title">
+                    {unassignedUsers.length > 0 ? 'עובדים הממתינים לשיבוץ' : 'כל העובדים משובצים!'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Unassigned Employees Shelf (Visible when any employee has no team) */}
+            {unassignedUsers.length > 0 && (
+              <div className="unassigned-shelf-container">
+                <div className="unassigned-shelf-header">
+                  <div className="shelf-header-title">
+                    <span className="shelf-pulse-dot" />
+                    <AlertCircle size={16} style={{ color: '#F59E0B' }} />
+                    <h4>עובדים הממתינים לשיבוץ בצוות ({unassignedUsers.length})</h4>
+                  </div>
+                  <span className="shelf-hint">שבץ עובד לצוות עבודה בלחיצה אחת:</span>
+                </div>
+
+                <div className="unassigned-users-chips-grid">
+                  {unassignedUsers.map((user) => (
+                    <div key={user.id} className="unassigned-user-chip">
+                      <Avatar name={user.name} size={30} isOnline />
+                      <div className="unassigned-chip-info">
+                        <span className="unassigned-chip-name">{user.name}</span>
+                        <span className="unassigned-chip-role">{user.roleLabel || user.role}</span>
+                      </div>
+                      <div className="unassigned-chip-action">
+                        <select
+                          className="unassigned-action-select"
+                          defaultValue=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              handleAddMemberToTeam(Number(e.target.value), user.id);
+                              e.target.value = '';
+                            }
+                          }}
+                        >
+                          <option value="" disabled>
+                            + שייך לצוות...
+                          </option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Toolbar: Search and Transfer Guideline */}
+            <div className="admin-teams-toolbar">
+              <div className="teams-search-wrap">
+                <Search size={15} className="search-icon" />
+                <input
+                  type="text"
+                  className="teams-search-input"
+                  placeholder="חיפוש צוות או עובד בצוות..."
+                  value={teamSearchQuery}
+                  onChange={(e) => setTeamSearchQuery(e.target.value)}
+                />
+                {teamSearchQuery && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    onClick={() => setTeamSearchQuery('')}
+                    title="נקה חיפוש"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="admin-teams-hint">
+                <span className="hint-icon">💡</span>
+                <span>
+                  העברת עובד לצוות אחר שומרת אוטומטית את כל משימותיו והיסטוריית הביצוע שלו בפרויקט המקורי.
+                </span>
+              </div>
+            </div>
+
+            {/* Teams Grid */}
+            <div className="team-cards-grid-v2">
+              {filteredTeams.map((team) => {
+                const teamMembers = users.filter((u) => team.member_user_ids.includes(u.id));
+                const availableUsers = users.filter(
+                  (u) => !team.member_user_ids.includes(u.id) && u.is_active !== false && u.isActive !== false
+                );
+                const leadUser = users.find((u) => u.id === team.lead_user_id);
+
+                return (
+                  <div key={team.id} className="team-card-v2" style={{ '--team-color': team.color } as any}>
+                    {/* Team Top Accent Bar */}
+                    <div className="team-card-accent-strip" style={{ backgroundColor: team.color }} />
+
+                    {/* Team Card Header */}
+                    <div className="team-card-header-v2">
+                      <div
+                        className="team-avatar-box"
+                        style={{
+                          backgroundColor: `${team.color}15`,
+                          color: team.color,
+                          borderColor: `${team.color}35`,
+                        }}
+                      >
+                        <span className="team-avatar-letter">{team.name.charAt(0)}</span>
+                      </div>
+
+                      <div className="team-title-wrap">
+                        <div className="team-name-row">
+                          <h4 className="team-name-text">{team.name}</h4>
+                          <span
+                            className="team-members-badge"
+                            style={{
+                              backgroundColor: `${team.color}12`,
+                              color: team.color,
+                              borderColor: `${team.color}30`,
+                            }}
+                          >
+                            <Users size={12} />
+                            <span>{teamMembers.length} עובדים</span>
+                          </span>
+                        </div>
+                        {team.description && (
+                          <p className="team-description-text" title={team.description}>
+                            {team.description}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="team-lead-select-wrap">
-                      <span className="lead-label">
-                        <Crown size={13} color="#F59E0B" /> ראש צוות:
-                      </span>
-                      <select
-                        className="field field-sm"
-                        value={team.lead_user_id || ''}
-                        onChange={(e) => onUpdateTeamLead(team.id, Number(e.target.value))}
-                      >
-                        <option value="">בחר ראש צוות...</option>
-                        {users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                    {/* Team Lead Showcase Box */}
+                    <div className="team-lead-box-v2">
+                      <div className="lead-box-top">
+                        <div className="lead-badge-title">
+                          <Crown size={14} className="crown-icon" />
+                          <span>ראש צוות</span>
+                        </div>
 
-                  {/* Members list */}
-                  <div className="team-members-section">
-                    <span className="members-section-title">חברי הצוות ({teamMembers.length}):</span>
-                    <div className="team-members-pills-list">
-                      {teamMembers.map((member) => {
-                        const isLead = member.id === team.lead_user_id;
-                        const isMemberActive = member.is_active !== false && member.isActive !== false;
-                        return (
-                          <div key={member.id} className={`team-member-pill ${!isMemberActive ? 'inactive-member' : ''}`}>
-                            <Avatar name={member.name} size={22} isOnline={isMemberActive} />
-                            <span className="member-name">
-                              {member.name}
-                              {!isMemberActive && <span className="member-left-tag"> (עזב)</span>}
+                        <select
+                          className="lead-select-dropdown"
+                          value={team.lead_user_id || ''}
+                          onChange={(e) => onUpdateTeamLead(team.id, Number(e.target.value))}
+                          title="שנה או בחר ראש צוות"
+                        >
+                          <option value="">בחר ראש צוות...</option>
+                          {users
+                            .filter((u) => u.is_active !== false && u.isActive !== false)
+                            .map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} {team.member_user_ids.includes(u.id) ? '(חבר צוות)' : `(${u.roleLabel})`}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      {leadUser ? (
+                        <div className="lead-user-profile">
+                          <Avatar name={leadUser.name} size={32} isOnline={leadUser.is_active !== false} />
+                          <div className="lead-user-text">
+                            <span className="lead-user-name">{leadUser.name}</span>
+                            <span className="lead-user-sub">
+                              {leadUser.roleLabel || 'ראש צוות'} • {leadUser.computer_username || leadUser.username}
                             </span>
-                            {isLead && (
-                              <span title="ראש צוות" style={{ display: 'inline-flex' }}>
-                                <Crown size={12} color="#F59E0B" />
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              className="btn-remove-member"
-                              onClick={() => handleRemoveMemberFromTeam(team.id, member.id)}
-                              title="הסר מהצוות"
-                            >
-                              <X size={12} />
-                            </button>
                           </div>
-                        );
-                      })}
+                        </div>
+                      ) : (
+                        <div className="lead-user-unassigned">
+                          <span>לא הוגדר ראש צוות — בחר מהרשימה</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Members Section */}
+                    <div className="team-members-list-wrapper">
+                      <div className="members-header-label">
+                        <span>חברי הצוות ({teamMembers.length})</span>
+                      </div>
+
+                      {teamMembers.length === 0 ? (
+                        <div className="team-empty-state">
+                          <Users size={24} className="empty-icon" />
+                          <span>אין עדיין עובדים בצוות זה</span>
+                          <small>בחר עובד מהרשימה מטה לצירוף מידי</small>
+                        </div>
+                      ) : (
+                        <div className="team-members-items-container">
+                          {teamMembers.map((member) => {
+                            const isLead = member.id === team.lead_user_id;
+                            const isMemberActive = member.is_active !== false && member.isActive !== false;
+                            const otherTeams = teams.filter((t) => t.id !== team.id);
+
+                            return (
+                              <div
+                                key={member.id}
+                                className={`member-row-card ${isLead ? 'is-lead-member' : ''} ${!isMemberActive ? 'is-inactive-member' : ''}`}
+                              >
+                                <div className="member-main-info">
+                                  <Avatar name={member.name} size={28} isOnline={isMemberActive} />
+                                  <div className="member-name-group">
+                                    <div className="member-title-line">
+                                      <span className="member-display-name">{member.name}</span>
+                                      {isLead && (
+                                        <span className="lead-crown-pill" title="מוביל הצוות">
+                                          <Crown size={11} />
+                                          <span>ראש צוות</span>
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="member-sub-line">
+                                      <span className="member-role-chip">{member.roleLabel || member.role}</span>
+                                      {!isMemberActive && (
+                                        <span className="member-departed-chip">עזב/ה</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="member-actions-group">
+                                  {/* Quick Transfer to another team */}
+                                  {otherTeams.length > 0 && onTransferUserTeam && (
+                                    <select
+                                      className="member-transfer-select"
+                                      defaultValue=""
+                                      title="העבר עובד זה לצוות אחר"
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          handleAddMemberToTeam(Number(e.target.value), member.id);
+                                          e.target.value = '';
+                                        }
+                                      }}
+                                    >
+                                      <option value="" disabled>
+                                        העבר צוות...
+                                      </option>
+                                      {otherTeams.map((ot) => (
+                                        <option key={ot.id} value={ot.id}>
+                                          → {ot.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className="btn-remove-member-v2"
+                                    onClick={() => handleRemoveMemberFromTeam(team.id, member.id)}
+                                    title={`הסר את ${member.name} מצוות ${team.name}`}
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Add Member Footer */}
+                    <div className="team-card-footer-add">
+                      {availableUsers.length > 0 ? (
+                        <div className="add-member-control">
+                          <UserPlus size={14} className="control-icon" />
+                          <select
+                            className="add-member-dropdown-v2"
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                handleAddMemberToTeam(team.id, Number(e.target.value));
+                                e.target.value = '';
+                              }
+                            }}
+                          >
+                            <option value="" disabled>
+                              + הוסף עובד לצוות {team.name}...
+                            </option>
+                            {availableUsers.map((u) => {
+                              const otherTeam = teams.find((t) => t.id !== team.id && t.member_user_ids.includes(u.id));
+                              return (
+                                <option key={u.id} value={u.id}>
+                                  {u.name} {otherTeam ? `(מועבר מ-${otherTeam.name})` : `(${u.roleLabel || u.role})`}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="all-members-assigned-notice">
+                          <Check size={13} />
+                          <span>כל עובדי המערכת כבר משויכים לצוות זה</span>
+                        </div>
+                      )}
                     </div>
                   </div>
-
-                  {/* Add member dropdown */}
-                  {availableUsers.length > 0 && (
-                    <div className="add-member-row">
-                      <select
-                        className="field field-sm"
-                        defaultValue=""
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            handleAddMemberToTeam(team.id, Number(e.target.value));
-                            e.target.value = '';
-                          }
-                        }}
-                      >
-                        <option value="" disabled>
-                          + צרף משתמש מערכת לצוות...
-                        </option>
-                        {availableUsers.map((u) => {
-                          const otherTeam = teams.find((t) => t.id !== team.id && t.member_user_ids.includes(u.id));
-                          return (
-                            <option key={u.id} value={u.id}>
-                              {u.name} {otherTeam ? `(מועבר מ-${otherTeam.name})` : `(${u.roleLabel})`}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Add User Modal */}
       {isAddUserOpen && (
@@ -719,6 +982,7 @@ export function AdminView({
           </div>
         </div>
       )}
+      <ShutdownModal isOpen={isShutdownModalOpen} onClose={() => setIsShutdownModalOpen(false)} />
     </div>
   );
 }

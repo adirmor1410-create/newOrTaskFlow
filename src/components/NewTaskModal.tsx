@@ -64,10 +64,28 @@ interface NewTaskModalProps {
   projects?: Project[];
   currentUserId?: number;
   versions?: ProjectVersion[];
+  tasks?: Task[];
   onCreateVersion?: (name: string, releaseDate?: string) => ProjectVersion;
   defaultColumnId?: number;
   projectId?: number;
   teamId?: number;
+}
+
+
+function getNextJiraKey(projKey: string, existingTasks?: Task[]): string {
+  if (!existingTasks || existingTasks.length === 0) return `${projKey}-101`;
+  let maxNum = 100;
+  const prefix = `${projKey}-`.toUpperCase();
+  for (const t of existingTasks) {
+    const k = (t.jira_key || t.jiraKey || '').toUpperCase();
+    if (k.startsWith(prefix)) {
+      const numPart = parseInt(k.slice(prefix.length), 10);
+      if (!isNaN(numPart) && numPart > maxNum) {
+        maxNum = numPart;
+      }
+    }
+  }
+  return `${projKey}-${maxNum + 1}`;
 }
 
 export function NewTaskModal({
@@ -80,6 +98,7 @@ export function NewTaskModal({
   teams = [],
   projects = [],
   versions = [],
+  tasks = [],
   onCreateVersion,
   defaultColumnId,
   projectId = 1,
@@ -147,7 +166,7 @@ export function NewTaskModal({
     const foundProj = projects.find((p) => p.id === newProjId);
     if (foundProj) {
       setSelectedTeamId(foundProj.team_id || foundProj.teamId);
-      setJiraKey(`${foundProj.key}-${Math.floor(100 + Math.random() * 900)}`);
+      setJiraKey(getNextJiraKey(foundProj.key, tasks));
       const projCols = columns.filter((c) => (c.project_id || c.projectId) === newProjId);
       if (projCols.length > 0) {
         setColumnId(projCols[0].id);

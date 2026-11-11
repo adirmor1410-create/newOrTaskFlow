@@ -121,7 +121,19 @@ export const fmtDate = (s: string, short = false) => {
   return short ? `${d}/${m}` : `${d}/${m}/${y}`;
 };
 
-export function DueDate({ date }: { date: string }) {
+export function DueDate({ date, isDone }: { date: string; isDone?: boolean }) {
+  if (isDone) {
+    return (
+      <span
+        className="due-pill done"
+        style={{ color: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.12)' }}
+        title={`משימה זו הושלמה (תאריך יעד: ${fmtDate(date)})`}
+      >
+        <CheckCircle2 size={12} strokeWidth={2.2} aria-hidden />
+        <span dir="rtl">הושלם ({fmtDate(date, true)})</span>
+      </span>
+    );
+  }
   const n = diffDays(date);
 
   let state: 'overdue' | 'today' | 'tomorrow' | 'soon' | 'future' = 'future';

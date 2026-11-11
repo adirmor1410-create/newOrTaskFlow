@@ -228,7 +228,7 @@ export function AnalyticsView({
                 </div>
                 <div className="workload-card-stats">
                   <div className="workload-numbers">
-                    <span>{count} משימות פעילות</span>
+                    <span>{Math.max(0, count - done)} פעילות (מתוך {count})</span>
                     <span className="text-success">{done} הושלמו ({pct}%)</span>
                   </div>
                   <ProgressBar value={done} max={count || 1} height={6} />

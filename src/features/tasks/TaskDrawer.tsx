@@ -106,6 +106,7 @@ export function TaskDrawer({
   onClose,
 }: TaskDrawerProps) {
   const activeUserId = currentUserId ?? ME;
+  const authorName = users.find((u) => u.id === activeUserId)?.name || 'משתמש';
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [activeTab, setActiveTab] = useState<'comments' | 'history'>('comments');
   const [commentText, setCommentText] = useState('');
@@ -694,7 +695,29 @@ export function TaskDrawer({
                 <select
                   className="field prop-select"
                   value={task.priority}
-                  onChange={(e) => patch({ priority: e.target.value as Priority })}
+                  onChange={(e) => {
+                    const newP = e.target.value as Priority;
+                    if (newP === task.priority) return;
+                    const oldText = he.priority[task.priority] || task.priority;
+                    const newText = he.priority[newP] || newP;
+                    const nowIso = new Date().toISOString();
+                    patch({
+                      priority: newP,
+                      history: [
+                        ...(task.history || []),
+                        {
+                          id: Date.now(),
+                          action: 'priority_changed',
+                          user_id: activeUserId,
+                          user_display_name: authorName,
+                          old_value: oldText,
+                          new_value: newText,
+                          text: `${authorName} שינה/תה עדיפות מ-${oldText} ל-${newText}`,
+                          created_at: nowIso,
+                        } as any,
+                      ],
+                    });
+                  }}
                 >
                   {(Object.keys(he.priority) as Priority[]).map((p) => (
                     <option key={p} value={p}>

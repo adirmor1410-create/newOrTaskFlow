@@ -94,6 +94,9 @@ export function AppShell({
   onSwitchUser,
   children,
 }: AppShellProps) {
+  const isAdmin = currentUser?.role === 'ADMIN';
+  const isManager = currentUser?.role === 'ADMIN' || currentUser?.role === 'TEAM_LEAD';
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>(initialNotifications);
@@ -151,6 +154,23 @@ export function AppShell({
 
   const currentProject = projects.find((p) => p.id === selectedProjectId);
   const currentTeam = teams.find((t) => t.id === selectedTeamId);
+
+    const handleShutdownServer = () => {
+    if (
+      window.confirm(
+        'האם אתה בטוח שברצונך לכבות את שרת המערכת עבור כולם?\n\nלאחר הכיבוי, האפליקציה תיסגר וכל המשתמשים ברשת ינותקו עד להפעלה מחדש של השרת.'
+      )
+    ) {
+      fetch('/api/shutdown', { method: 'POST' })
+        .then(() => {
+          alert('השרת נסגר בהצלחה. החיבור נותק.');
+          window.location.reload();
+        })
+        .catch(() => {
+          alert('השרת נסגר.');
+        });
+    }
+  };
 
   const markAllNotificationsRead = () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -267,6 +287,7 @@ export function AppShell({
             )}
           </div>
 
+          
           {/* Theme switcher */}
           <button
             type="button"

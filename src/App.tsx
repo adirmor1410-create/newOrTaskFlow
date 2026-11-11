@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { DirectionProvider, MantineProvider } from '@mantine/core';
 import {
   BarChart3,
@@ -112,8 +112,10 @@ export default function App() {
     saveToLocalStorage(STORAGE_KEYS.VERSIONS, versions);
   }, [versions]);
 
-  // Initial Disk Storage Sync (Checks SQLite storage on server)
-  useEffect(() => {
+  // Multi-user Live Sync (Checks SQLite storage on server, polls every 5s and on window focus)
+  const lastDiskSyncTimestampRef = useRef<string>('');
+
+  const syncLatestFromDisk = useCallback(() => {
     fetch('/api/storage')
       .then((res) => (res.ok ? res.json() : null))
       .then((diskData) => {
@@ -121,6 +123,15 @@ export default function App() {
           markDiskHydrated();
           return;
         }
+
+        if (diskData.updatedAt && diskData.updatedAt === lastDiskSyncTimestampRef.current) {
+          markDiskHydrated();
+          return;
+        }
+        if (diskData.updatedAt) {
+          lastDiskSyncTimestampRef.current = diskData.updatedAt;
+        }
+
         if (Array.isArray(diskData.users)) {
           const enforced = enforceAdminPrivileges(diskData.users);
           setUsers(enforced);
@@ -146,6 +157,24 @@ export default function App() {
         markDiskHydrated();
       });
   }, []);
+
+  useEffect(() => {
+    syncLatestFromDisk();
+
+    const handleFocus = () => {
+      syncLatestFromDisk();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    const intervalId = setInterval(() => {
+      syncLatestFromDisk();
+    }, 5000);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      clearInterval(intervalId);
+    };
+  }, [syncLatestFromDisk]);
 
   // Navigation State with persistence
   const [activeNav, setActiveNav] = useState<NavMode>(() =>
@@ -262,6 +291,7 @@ export default function App() {
   const currentProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
   const currentTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
   const currentUser = users.find((u) => u.id === currentUserId) || users[0];
+  const hostAdminUser = users.find((u) => isConfiguredAdmin(u.computer_username || u.username)) || users.find((u) => u.role === 'ADMIN') || users[0];
 
   // Protect Admin route: strictly redirect non-admin users away from admin panel
   useEffect(() => {
@@ -729,7 +759,7 @@ export default function App() {
               // When task reaches Completed ("הושלם"): NO NEED TO RESET!
               targetDone = hasTargetState ? !!colMap[targetColId] : s.done;
             } else {
-              targetDone = hasTargetState ? !!colMap[targetColId] : false;
+              targetDone = hasTargetState ? !!colMap[targetColId] : s.done;
             }
 
             colMap[targetColId] = targetDone;
@@ -746,11 +776,13 @@ export default function App() {
           const nowIso = new Date().toISOString();
           const transitionMsg = isTargetDoneCol
             ? `הועברה ל-"${toCol}" (משימה הושלמה, תת-המשימות נשמרו ללא איפוס)`
-            : `הועברה מ-"${fromCol}" ל-"${toCol}" (צ'קליסט תת-המשימות עודכן לסביבה זו)`;
+            : `הועברה מ-"${fromCol}" ל-"${toCol}"`;
           const histItem = {
             id: Date.now(),
             text: transitionMsg,
             created_at: nowIso,
+            user_id: currentUser?.id,
+            user_display_name: currentUser?.name,
           };
 
           subtasksPatch = {
@@ -837,7 +869,10 @@ export default function App() {
   const handleAddTask = (columnId: number, title: string, extra?: Partial<Task>) => {
     if (!currentProject) return;
     const nextId = Math.max(0, ...tasks.map((t) => t.id)) + 1;
-    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const today = nowIso.slice(0, 10);
+    const creatorId = currentUser?.id || 1;
+    const creatorName = currentUser?.name || 'משתמש מערכת';
 
     const newTask: Task = {
       id: nextId,
@@ -860,24 +895,35 @@ export default function App() {
       jiraKey: extra?.jiraKey || extra?.jira_key || `${currentProject.key}-${nextId}`,
       target_version: extra?.target_version || extra?.targetVersion || 'v2.1.0',
       targetVersion: extra?.targetVersion || extra?.target_version || 'v2.1.0',
-      created_by: 1,
+      created_by: creatorId,
       sort_order: tasks.length + 1,
       is_archived: 0,
       version: 1,
-      created_at: today,
-      updated_at: today,
+      created_at: nowIso,
+      updated_at: nowIso,
       tag_ids: extra?.tag_ids || extra?.tagIds || [],
       tagIds: extra?.tagIds || extra?.tag_ids || [],
       subtasks: [],
       comments: [],
-      history: [`נוצרה בעמודה`],
+      history: [
+        {
+          id: Date.now(),
+          text: `נוצרה משימה חדשה על ידי ${creatorName}`,
+          created_at: nowIso,
+          user_id: creatorId,
+          user_display_name: creatorName,
+        } as any,
+      ],
     };
     setTasks((prev) => [...prev, newTask]);
   };
 
   const handleModalCreateTask = (data: NewTaskPayload) => {
     const nextId = Math.max(0, ...tasks.map((t) => t.id)) + 1;
-    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const today = nowIso.slice(0, 10);
+    const creatorId = currentUser?.id || 1;
+    const creatorName = currentUser?.name || 'משתמש מערכת';
     const targetProjId = data.projectId || data.project_id || currentProject?.id || projects[0]?.id || 1;
     const targetProj = projects.find((p) => p.id === targetProjId) || currentProject || projects[0];
 
@@ -886,12 +932,12 @@ export default function App() {
       title: data.title,
       description: data.description,
       priority: data.priority,
-      created_by: 1,
+      created_by: creatorId,
       sort_order: tasks.length + 1,
       is_archived: 0,
       version: 1,
-      created_at: today,
-      updated_at: today,
+      created_at: nowIso,
+      updated_at: nowIso,
       subtasks: data.subtasks || [],
       tag_ids: data.tagIds || data.tag_ids || [],
       tagIds: data.tagIds || data.tag_ids || [],
@@ -914,7 +960,15 @@ export default function App() {
       target_version: data.targetVersion || data.target_version || 'v2.1.0',
       targetVersion: data.targetVersion || data.target_version || 'v2.1.0',
       comments: [],
-      history: ['נוצרה משימה חדשה'],
+      history: [
+        {
+          id: Date.now(),
+          text: `נוצרה משימה חדשה על ידי ${creatorName}`,
+          created_at: nowIso,
+          user_id: creatorId,
+          user_display_name: creatorName,
+        } as any,
+      ],
     };
     setTasks((prev) => [...prev, newTask]);
     setIsNewTaskModalOpen(false);
@@ -960,6 +1014,49 @@ export default function App() {
           searchQuery={globalSearch}
           onSearchChange={setGlobalSearch}
         >
+          {/* Switched User / Preview Mode Banner */}
+          {hostAdminUser && currentUser && currentUser.id !== hostAdminUser.id && (
+            <div
+              style={{
+                background: 'linear-gradient(90deg, #d97706, #b45309)',
+                color: '#ffffff',
+                padding: '10px 18px',
+                borderRadius: '8px',
+                marginBottom: '16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '0.88rem',
+                fontWeight: 500,
+                boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: '1.2rem' }}>👁️</span>
+                <span>
+                  אתה צופה כעת במערכת כמשתמש: <strong>{currentUser.name}</strong> ({currentUser.roleLabel || currentUser.role})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleSelectUser(hostAdminUser)}
+                style={{
+                  background: '#ffffff',
+                  color: '#92400e',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '6px 14px',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  cursor: 'pointer',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                }}
+              >
+                חזור לחשבון שלי ({hostAdminUser.name} - מנהל מערכת) ←
+              </button>
+            </div>
+          )}
+
           {/* Main Area View Routing */}
 
           {/* 1. GLOBAL MULTI-VIEW (Chart, Board, List, Gantt) */}
@@ -1033,14 +1130,16 @@ export default function App() {
                       <h1 className="project-heading">
                         {currentProject.name}
                         <span className="project-code-tag">{currentProject.key}</span>
-                        <button
-                          type="button"
-                          className="btn-edit-proj-inline"
-                          onClick={() => handleOpenEditProjectModal(currentProject)}
-                          title="ערוך פרויקט"
-                        >
-                          <Pencil size={13} />
-                        </button>
+                        {(currentUser?.role === 'ADMIN' || currentUser?.role === 'TEAM_LEAD') && (
+                          <button
+                            type="button"
+                            className="btn-edit-proj-inline"
+                            onClick={() => handleOpenEditProjectModal(currentProject)}
+                            title="ערוך פרויקט"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-version-manager-inline"
@@ -1171,6 +1270,7 @@ export default function App() {
             onClose={() => setIsNewTaskModalOpen(false)}
             onSubmit={handleModalCreateTask}
             columns={columns}
+            tasks={tasks}
             users={users}
             tags={tags}
             teams={teams}
@@ -1219,7 +1319,7 @@ export default function App() {
             currentUser={currentUser}
             allUsers={users}
             onNavigateAdmin={handleSelectAdmin}
-            onSwitchUser={currentUser.role === 'ADMIN' ? handleSelectUser : undefined}
+            onSwitchUser={handleSelectUser}
           />
 
           {/* Login / Device Identification Modal (First time on new computer) */}

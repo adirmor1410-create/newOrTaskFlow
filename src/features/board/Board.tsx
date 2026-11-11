@@ -109,6 +109,7 @@ export function Board({
   const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<(number | 'unassigned')[]>([]);
   const [selectedColumnIds, setSelectedColumnIds] = useState<number[]>([]);
   const [selectedVersions, setSelectedVersions] = useState<string[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [hasSubtasksOnly, setHasSubtasksOnly] = useState(false);
 
@@ -244,6 +245,7 @@ export function Board({
     setSelectedAssigneeIds([]);
     setSelectedColumnIds([]);
     setSelectedVersions([]);
+    setSelectedTagIds([]);
     setOverdueOnly(false);
     setHasSubtasksOnly(false);
     if (mineOnly) onToggleMineOnly();

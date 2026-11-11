@@ -250,10 +250,50 @@ export default defineConfig(async ({ mode }) => {
     return result;
   }
 
-  // Automatic Migration from legacy taskboard-data.json if exists and SQLite is fresh
+  // Automatic Migration from legacy DB or legacy taskboard-data.json
   try {
     const legacyJsonPath = path.resolve(process.cwd(), 'taskboard-data.json');
-    if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
+    const legacyDbCandidate = path.resolve(process.cwd(), 'kanban.db');
+
+    let needsLegacyDbMigration = false;
+    let legacySource = '';
+
+    if (fs.existsSync(dbFile) && fs.statSync(dbFile).size > 0) {
+      withSqlite((db) => {
+        const tableRows = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+        const names = new Set(tableRows.map((r: any) => r.name));
+        let hasKvRows = false;
+        if (names.has('kv_store')) {
+          try {
+            const countRow: any = db.prepare('SELECT count(*) as cnt FROM kv_store').get();
+            hasKvRows = countRow && countRow.cnt > 0;
+          } catch(e) {}
+        }
+        const isLegacy = names.has('workflow_columns') || (names.has('tasks') && db.prepare('PRAGMA table_info(tasks)').all().some((c: any) => c.name === 'jira_name'));
+        if (!hasKvRows && isLegacy) {
+          needsLegacyDbMigration = true;
+        }
+      });
+
+      if (needsLegacyDbMigration) {
+        const tempOld = path.resolve(process.cwd(), `temp-legacy-${Date.now()}.db`);
+        fs.copyFileSync(dbFile, tempOld);
+        legacySource = tempOld;
+      }
+    } else if (fs.existsSync(legacyDbCandidate)) {
+      needsLegacyDbMigration = true;
+      legacySource = legacyDbCandidate;
+    }
+
+    if (needsLegacyDbMigration && legacySource) {
+      console.log(`[TaskBoard SQLite] Auto-detected legacy DB at ${legacySource}. Running auto-conversion...`);
+      // @ts-ignore
+      const { runMigration } = await import('./import-legacy-db.cjs');
+      runMigration(legacySource, dbFile);
+      if (legacySource.includes('temp-legacy-')) {
+        try { fs.unlinkSync(legacySource); } catch(e) {}
+      }
+    } else if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
       const rawJson = fs.readFileSync(legacyJsonPath, 'utf-8');
       const parsedJson = JSON.parse(rawJson);
       withSqlite((db) => {
@@ -319,6 +359,39 @@ export default defineConfig(async ({ mode }) => {
                 res.statusCode = 500;
                 res.end(JSON.stringify({ error: String(err) }));
               }
+            });
+            return;
+          }
+
+          if (req.url === '/api/shutdown' && req.method === 'POST') {
+            let body = '';
+            req.on('data', (chunk: any) => { body += chunk; });
+            req.on('end', async () => {
+              let payload: any = {};
+              try { payload = JSON.parse(body); } catch(e) {}
+              const seconds = Number(payload.restartAfterSeconds) || 0;
+
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({
+                success: true,
+                restartAfterSeconds: seconds > 0 ? seconds : null,
+                message: seconds > 0 ? `השרת נסגר ויופעל מחדש אוטומטית בעוד ${Math.round(seconds / 60)} דקות` : 'השרת נסגר בהצלחה'
+              }));
+
+              if (seconds > 0) {
+                console.log(`[TaskBoard] Scheduled auto-restart in ${seconds}s (${Math.round(seconds / 60)}m)...`);
+                // @ts-ignore
+                const { spawn } = await import('node:child_process');
+                const projectDir = process.cwd();
+                const psCmd = `Start-Sleep -Seconds ${seconds}; Set-Location -LiteralPath '${projectDir.replace(/'/g, "''")}'; Start-Process -FilePath 'cmd.exe' -ArgumentList '/c start-taskboard.bat'`;
+                spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Minimized', '-Command', psCmd], {
+                  detached: true,
+                  stdio: 'ignore'
+                }).unref();
+              }
+
+              console.log('[TaskBoard] Closing server for everyone...');
+              setTimeout(() => { process.exit(0); }, 300);
             });
             return;
           }

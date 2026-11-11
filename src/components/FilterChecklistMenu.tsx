@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { he } from '../i18n/he';
-import { ME, type Column, type Priority, type Tag, type Task, type User } from '../api/mock';
+import { ME, type Column, type Priority, type Tag, type Task, type User, tags as defaultTags } from '../api/mock';
 import { Avatar, diffDays, PriorityBadge } from './ui';
 
 export interface FilterState {
@@ -21,6 +21,7 @@ export interface FilterState {
   assigneeIds: (number | 'unassigned')[];
   columnIds: number[];
   versions: string[];
+  tagIds?: number[];
   mineOnly: boolean;
   overdueOnly: boolean;
   hasSubtasksOnly: boolean;
@@ -36,6 +37,7 @@ interface FilterChecklistMenuProps {
   onToggleAssignee: (id: number | 'unassigned') => void;
   onToggleColumn: (id: number) => void;
   onToggleVersion: (version: string) => void;
+  onToggleTag?: (tagId: number) => void;
   onToggleMineOnly: () => void;
   onToggleOverdueOnly: () => void;
   onToggleHasSubtasksOnly: () => void;
@@ -46,11 +48,13 @@ export function FilterChecklistMenu({
   tasks,
   columns,
   users,
+  tags,
   filterState,
   onTogglePriority,
   onToggleAssignee,
   onToggleColumn,
   onToggleVersion,
+  onToggleTag,
   onToggleMineOnly,
   onToggleOverdueOnly,
   onToggleHasSubtasksOnly,
@@ -65,6 +69,7 @@ export function FilterChecklistMenu({
     filterState.assigneeIds.length +
     filterState.columnIds.length +
     (filterState.versions?.length || 0) +
+    (filterState.tagIds?.length || 0) +
     (filterState.mineOnly ? 1 : 0) +
     (filterState.overdueOnly ? 1 : 0) +
     (filterState.hasSubtasksOnly ? 1 : 0);
@@ -115,6 +120,10 @@ export function FilterChecklistMenu({
 
   const getVersionCount = (ver: string) =>
     tasks.filter((t) => (t.target_version || t.targetVersion) === ver).length;
+
+  const availableTags = tags || defaultTags;
+  const getTagCount = (tagId: number) =>
+    tasks.filter((t) => (t.tag_ids || t.tagIds || []).includes(tagId)).length;
 
   const overdueCount = tasks.filter((t) => {
     const due = t.due_date || t.dueDate;
@@ -337,6 +346,43 @@ export function FilterChecklistMenu({
                             onChange={() => onToggleVersion(v)}
                           />
                           <span className="target-version-badge">{v}</span>
+                          <span className="item-count">({count})</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+            {/* 6. Tags Section */}
+            {availableTags && availableTags.length > 0 && onToggleTag && (
+              <>
+                <div className="checklist-divider" />
+                <div className="checklist-section">
+                  <span className="checklist-section-title">תגיות (Tags)</span>
+                  <div className="checklist-items-list">
+                    {availableTags.map((tag: Tag) => {
+                      const isChecked = (filterState.tagIds || []).includes(tag.id);
+                      const count = getTagCount(tag.id);
+                      return (
+                        <label key={tag.id} className={`checklist-item ${isChecked ? 'checked' : ''}`}>
+                          <input
+                            type="checkbox"
+                            className="custom-checkbox"
+                            checked={isChecked}
+                            onChange={() => onToggleTag(tag.id)}
+                          />
+                          <span
+                            className="tag-dot"
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: '50%',
+                              backgroundColor: tag.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                          <span className="item-label">{tag.name}</span>
                           <span className="item-count">({count})</span>
                         </label>
                       );

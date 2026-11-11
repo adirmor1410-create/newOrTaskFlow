@@ -82,9 +82,16 @@ export function VersionManagementModal({
     handleResetForm();
   };
 
-  // Helper count tasks per version
-  const getTaskCount = (verName: string) => {
-    return tasks.filter((t) => (t.target_version || t.targetVersion)?.trim() === verName.trim()).length;
+  // Helper count and stats for tasks per version
+  const getVersionStats = (verName: string) => {
+    const verTasks = tasks.filter((t) => (t.target_version || t.targetVersion)?.trim() === verName.trim());
+    const count = verTasks.length;
+    const doneCount = verTasks.filter((t) => {
+      const colId = t.column_id || t.columnId;
+      return t.completed_at || (colId !== undefined && (colId % 100 === 4 || colId === 4));
+    }).length;
+    const pct = count > 0 ? Math.round((doneCount / count) * 100) : 0;
+    return { count, doneCount, pct };
   };
 
   return (
@@ -208,7 +215,7 @@ export function VersionManagementModal({
                     </tr>
                   ) : (
                     versions.map((ver) => {
-                      const count = getTaskCount(ver.name);
+                      const { count, doneCount, pct } = getVersionStats(ver.name);
                       const statusInfo = STATUS_LABELS[ver.status || 'in_progress'] || STATUS_LABELS.in_progress;
                       const dateDisplay = ver.release_date || ver.releaseDate;
 
@@ -242,9 +249,23 @@ export function VersionManagementModal({
                             </span>
                           </td>
                           <td>
-                            <span className="subtasks-count-pill" title={`${count} משימות משויכות לגרסה זו`}>
-                              {count} משימות
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 140 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                <span>{count} משימות</span>
+                                <span>{doneCount} הושלמו ({pct}%)</span>
+                              </div>
+                              <div style={{ height: 6, background: 'var(--bg-tertiary, #e2e8f0)', borderRadius: 3, overflow: 'hidden' }}>
+                                <div
+                                  style={{
+                                    height: '100%',
+                                    width: `${pct}%`,
+                                    background: pct === 100 ? '#10B981' : '#3B82F6',
+                                    borderRadius: 3,
+                                    transition: 'width 0.3s ease',
+                                  }}
+                                />
+                              </div>
+                            </div>
                           </td>
                           <td>
                             <span className="meta" style={{ fontSize: 12 }}>

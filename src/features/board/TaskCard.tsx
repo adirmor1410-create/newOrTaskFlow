@@ -18,6 +18,12 @@ function CardView({ task, project, assignee, minions = [] }: CardProps) {
 
   const subtasksCount = task.subtasks?.length ?? 0;
   const completedSubtasks = task.subtasks?.filter((s) => s.done).length ?? 0;
+  const isTaskDone = Boolean(
+    task.completed_at ||
+    task.completedAt ||
+    (task.column_id !== undefined && (task.column_id % 100 === 4 || task.column_id === 4)) ||
+    (task.columnId !== undefined && (task.columnId % 100 === 4 || task.columnId === 4))
+  );
 
   return (
     <div className="card-inner">
@@ -58,7 +64,7 @@ function CardView({ task, project, assignee, minions = [] }: CardProps) {
 
       <div className="card-footer">
         <div className="card-meta-group">
-          {task.dueDate && <DueDate date={task.dueDate} />}
+          {task.dueDate && <DueDate date={task.dueDate} isDone={isTaskDone} />}
           {task.comments && task.comments.length > 0 && (
             <span className="card-comments-badge" title={`${task.comments.length} תגובות`}>
               <MessageSquare size={13} aria-hidden />
