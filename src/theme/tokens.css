@@ -1,17 +1,27 @@
 :root {
+  color-scheme: light;
   --font: 'Heebo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   
   /* Light theme surfaces */
   --bg-app: #F8FAFC;
   --bg-surface: #FFFFFF;
   --bg-surface-elevated: #FFFFFF;
+  --bg-surface-raised: #F8FAFC;
+  --bg-surface-subtle: #F1F5F9;
+  --bg-card: #FFFFFF;
+  --bg-card-subtle: #F8FAFC;
+  --bg-tertiary: #E2E8F0;
+  --card-bg: #FFFFFF;
   --bg-column: #F1F5F9;
   --bg-column-hover: #E9EEF5;
   --bg-hover: #F1F5F9;
   --bg-active: #E2E8F0;
   --border: #E2E8F0;
+  --border-color: #E2E8F0;
+  --border-hover: #CBD5E1;
   --border-subtle: #EDF2F7;
   --border-focus: #3B82F6;
+  --primary-border: rgba(37, 99, 235, 0.28);
 
   /* Typography */
   --text-primary: #0F172A;
@@ -85,17 +95,27 @@
 }
 
 :root[data-theme='dark'] {
+  color-scheme: dark;
   /* Dark theme surfaces */
   --bg-app: #090D16;
   --bg-surface: #111827;
   --bg-surface-elevated: #162033;
+  --bg-surface-raised: #162033;
+  --bg-surface-subtle: rgba(255, 255, 255, 0.04);
+  --bg-card: #111827;
+  --bg-card-subtle: rgba(255, 255, 255, 0.04);
+  --bg-tertiary: #1F2A3D;
+  --card-bg: #111827;
   --bg-column: #121A29;
   --bg-column-hover: #162135;
   --bg-hover: #1E293B;
   --bg-active: #28354A;
   --border: #1F2A3D;
+  --border-color: #1F2A3D;
+  --border-hover: #334155;
   --border-subtle: #172131;
   --border-focus: #60A5FA;
+  --primary-border: rgba(96, 165, 250, 0.3);
 
   /* Typography */
   --text-primary: #F1F5F9;

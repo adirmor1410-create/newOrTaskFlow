@@ -198,27 +198,32 @@ export function GanttChart({
 
   const timelineTotalWidth = totalDays * cellWidth;
 
-  // Jump to Today
+  // Jump to Today (RTL/LTR-agnostic geometry scroll)
+  const scrollToToday = (behavior: ScrollBehavior = 'smooth') => {
+    const canvas = canvasRef.current;
+    const marker = todayMarkerRef.current;
+    if (!canvas || !marker) return;
+
+    const cRect = canvas.getBoundingClientRect();
+    const mRect = marker.getBoundingClientRect();
+    const sidebarEl = canvas.querySelector('.gantt-tasks-sidebar') as HTMLElement | null;
+    const sidebarWidth = sidebarEl ? sidebarEl.getBoundingClientRect().width : 0;
+
+    // Visible timeline area is to the left of the sticky RTL sidebar
+    const visibleTimelineWidth = Math.max(100, cRect.width - sidebarWidth);
+    const visibleCenterX = cRect.left + visibleTimelineWidth / 2;
+    const deltaX = mRect.left - visibleCenterX;
+    canvas.scrollBy({ left: deltaX, behavior });
+  };
+
   const handleScrollToToday = () => {
-    if (todayMarkerRef.current) {
-      todayMarkerRef.current.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
-      });
-    }
+    scrollToToday('smooth');
   };
 
   // Auto-scroll to today once on mount
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (todayMarkerRef.current) {
-        todayMarkerRef.current.scrollIntoView({
-          behavior: 'auto',
-          inline: 'center',
-          block: 'nearest',
-        });
-      }
+      scrollToToday('auto');
     }, 150);
     return () => clearTimeout(timer);
   }, []);
@@ -236,15 +241,15 @@ export function GanttChart({
 
     // 1. Determine Start Date
     let start = rawStart || rawCreated;
-    // 2. Determine End Date (Actual completion date for completed tasks!)
+    // 2. Determine End Date (Actual completion date for completed tasks; at least Today for open tasks!)
     let end: Date | null = null;
     if (isDone) {
       end = rawCompleted || rawDue || todayMidnight;
     } else {
-      end = rawDue;
+      end = rawDue && rawDue > todayMidnight ? rawDue : todayMidnight;
     }
 
-    // Default fallbacks if one or both dates are missing
+    // Default fallbacks if start date is missing
     if (!start && !end) {
       start = new Date(todayMidnight);
       end = new Date(todayMidnight);
@@ -253,8 +258,7 @@ export function GanttChart({
       start = new Date(end);
       start.setDate(start.getDate() - 1);
     } else if (start && !end) {
-      end = new Date(start);
-      end.setDate(end.getDate() + 2);
+      end = new Date(todayMidnight);
     }
 
     if (end! < start!) {

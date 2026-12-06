@@ -157,10 +157,14 @@ export function TaskDrawer({
       if (e.key === 'Escape') handleSmoothClose();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      clearTimeout(saveTimer.current);
+    };
   }, []);
 
   const [commentImage, setCommentImage] = useState<{ url: string; name: string } | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ url: string; name: string } | null>(null);
   const commentFileInputRef = useRef<HTMLInputElement>(null);
 
   const handleCommentImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -505,8 +509,9 @@ export function TaskDrawer({
         <div className="drawer-content">
           {/* Title */}
           <div className="drawer-section">
-            <input
+            <textarea
               dir="auto"
+              rows={2}
               className="drawer-title-input"
               value={task.title}
               onChange={(e) => patch({ title: e.target.value })}
@@ -825,9 +830,15 @@ export function TaskDrawer({
                 <input
                   type="date"
                   className="field prop-date-input"
+                  max={task.dueDate || task.due_date || undefined}
                   value={task.startDate || task.start_date || ''}
                   onChange={(e) => {
                     const val = e.target.value || null;
+                    const due = task.dueDate || task.due_date;
+                    if (val && due && val > due) {
+                      alert('תאריך ההתחלה אינו יכול להיות מאוחר מתאריך היעד');
+                      return;
+                    }
                     patch({ startDate: val, start_date: val });
                   }}
                 />
@@ -840,9 +851,15 @@ export function TaskDrawer({
                 <input
                   type="date"
                   className="field prop-date-input"
+                  min={task.startDate || task.start_date || undefined}
                   value={task.dueDate || task.due_date || ''}
                   onChange={(e) => {
                     const val = e.target.value || null;
+                    const start = task.startDate || task.start_date;
+                    if (val && start && val < start) {
+                      alert('תאריך היעד אינו יכול להיות מוקדם מתאריך ההתחלה');
+                      return;
+                    }
                     patch({ dueDate: val, due_date: val });
                   }}
                 />
@@ -858,7 +875,7 @@ export function TaskDrawer({
               <div className="prop-value">
                 <div className="readonly-date-pill" title="תאריך יצירה נקבע אוטומטית בעת פתיחת המשימה ואינו ניתן לשינוי ידני">
                   <Calendar size={13} />
-                  <span>{task.created_at || 'היום'}</span>
+                  <span>{task.created_at ? String(task.created_at).slice(0, 10) : 'לא ידוע'}</span>
                   <span className="auto-pill-badge">אוטומטי</span>
                 </div>
               </div>
@@ -1280,7 +1297,7 @@ export function TaskDrawer({
                                       src={c.image_url}
                                       alt={c.image_name || 'תמונה מצורפת'}
                                       className="comment-attached-image"
-                                      onClick={() => window.open(c.image_url, '_blank')}
+                                      onClick={() => setPreviewImage({ url: c.image_url!, name: c.image_name || 'תמונה מצורפת' })}
                                       title="לחץ לפתיחה בגודל מלא"
                                     />
                                     {c.image_name && (
@@ -1369,7 +1386,7 @@ export function TaskDrawer({
                     const text = isObj ? (h as any).text : String(h);
                     const histTime = isObj ? (h as any).created_at : (task.updated_at || task.created_at);
                     return (
-                      <li key={i} className="history-entry">
+                      <li key={(isObj && (h as any).id) ? `${(h as any).id}-${i}` : i} className="history-entry">
                         <span className="history-bullet" />
                         <div className="history-content">
                           <span className="history-text">{text}</span>
@@ -1391,6 +1408,48 @@ export function TaskDrawer({
           </div>
         </div>
       </aside>
+      {previewImage && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 10020 }}
+          onClick={() => setPreviewImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewImage.name}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '90vw',
+              maxHeight: '90vh',
+              background: 'var(--bg-surface)',
+              borderRadius: 12,
+              padding: 12,
+              border: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{previewImage.name}</span>
+              <button
+                type="button"
+                className="icon-btn xs"
+                onClick={() => setPreviewImage(null)}
+                aria-label="סגור תצוגה מקדימה"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={previewImage.url}
+              alt={previewImage.name}
+              style={{ maxWidth: '85vw', maxHeight: '80vh', objectFit: 'contain', borderRadius: 8 }}
+            />
+          </div>
+        </div>
+      )}
     </div>,
     document.body
   );

@@ -31,15 +31,49 @@ export function AnalyticsView({
   onEditProject,
 }: AnalyticsViewProps) {
   const total = tasks.length;
-  const doneColumnId = columns.find((c) => c.name.includes('הושלם') || c.name.toLowerCase().includes('done'))?.id ?? 3;
-  const inProgressColumnId = columns.find((c) => c.name.includes('בעבודה') || c.name.toLowerCase().includes('progress'))?.id ?? 2;
-  const todoColumnId = columns[0]?.id ?? 1;
+  const isDoneCol = (col?: Column, colId?: number) => {
+    if (col) {
+      const n = col.name.toLowerCase();
+      if (n.includes('הושלם') || n.includes('done') || n.includes('סיום') || n.includes('סגור') || n.includes('אושר')) return true;
+    }
+    return colId !== undefined && (colId % 100 === 4 || colId === 4);
+  };
+  const isCancelledCol = (col?: Column, colId?: number) => {
+    if (col) {
+      const n = col.name.toLowerCase();
+      if (n.includes('בוטל') || n.includes('cancel')) return true;
+    }
+    return colId !== undefined && (colId % 100 === 6 || colId === 6);
+  };
+  const doneColumnId = columns.find((c) => isDoneCol(c, c.id))?.id ?? -1;
+  const todoColumnId =
+    columns.find((c) => {
+      const n = c.name.toLowerCase();
+      return n.includes('לביצוע') || n.includes('todo') || n.includes('backlog');
+    })?.id ??
+    columns[0]?.id ??
+    -1;
 
-  const completed = tasks.filter((t) => (t.column_id || t.columnId) === doneColumnId).length;
-  const inProgress = tasks.filter((t) => (t.column_id || t.columnId) === inProgressColumnId).length;
-  const todo = tasks.filter((t) => (t.column_id || t.columnId) === todoColumnId).length;
+  const isTaskDone = (t: Task) => {
+    const cid = t.column_id || t.columnId;
+    const col = columns.find((c) => c.id === cid);
+    return Boolean(t.completed_at || t.completedAt || isDoneCol(col, cid));
+  };
+  const isTaskCancelled = (t: Task) => {
+    const cid = t.column_id || t.columnId;
+    const col = columns.find((c) => c.id === cid);
+    return isCancelledCol(col, cid);
+  };
+
+  const completed = tasks.filter(isTaskDone).length;
+  const todo = tasks.filter((t) => !isTaskDone(t) && !isTaskCancelled(t) && (t.column_id || t.columnId) === todoColumnId).length;
+  const inProgress = tasks.filter((t) => !isTaskDone(t) && !isTaskCancelled(t) && (t.column_id || t.columnId) !== todoColumnId).length;
   const overdue = tasks.filter(
-    (t) => (t.due_date || t.dueDate) !== null && diffDays((t.due_date || t.dueDate)!) < 0 && (t.column_id || t.columnId) !== doneColumnId
+    (t) =>
+      (t.due_date || t.dueDate) !== null &&
+      diffDays((t.due_date || t.dueDate)!) < 0 &&
+      !isTaskDone(t) &&
+      !isTaskCancelled(t)
   ).length;
 
   const completionPct = total > 0 ? Math.round((completed / total) * 100) : 0;
@@ -65,16 +99,18 @@ export function AnalyticsView({
   }, [columns, tasks, total]);
 
   const userStats = useMemo(() => {
-    return users.map((u) => {
-      const userTasks = tasks.filter((t) => (t.assignee_id || t.assigneeId) === u.id);
-      const userDone = userTasks.filter((t) => (t.column_id || t.columnId) === doneColumnId).length;
-      return {
-        user: u,
-        count: userTasks.length,
-        done: userDone,
-        pct: userTasks.length > 0 ? Math.round((userDone / userTasks.length) * 100) : 0,
-      };
-    });
+    return users
+      .map((u) => {
+        const userTasks = tasks.filter((t) => (t.assignee_id || t.assigneeId) === u.id);
+        const userDone = userTasks.filter((t) => isTaskDone(t)).length;
+        return {
+          user: u,
+          count: userTasks.length,
+          done: userDone,
+          pct: userTasks.length > 0 ? Math.round((userDone / userTasks.length) * 100) : 0,
+        };
+      })
+      .filter((item) => item.count > 0);
   }, [tasks, users, doneColumnId]);
 
   return (
@@ -213,17 +249,17 @@ export function AnalyticsView({
         <div className="analytics-panel full-width">
           <div className="panel-header">
             <h3>עומס עבודה בפרויקט זה</h3>
-            <span className="meta">{users.length} חברי צוות</span>
+            <span className="meta">{userStats.length} חברי צוות משויכים למשימות</span>
           </div>
 
           <div className="workload-cards-grid">
             {userStats.map(({ user, count, done, pct }) => (
               <div key={user.id} className="workload-card">
                 <div className="workload-card-head">
-                  <Avatar name={user.name} size={36} showStatus isOnline={true} />
+                  <Avatar name={user.name} size={36} showStatus isOnline={user.is_active !== false} />
                   <div>
                     <h4>{user.name}</h4>
-                    <span className="meta">{user.role || 'חבר צוות'}</span>
+                    <span className="meta">{user.roleLabel || 'חבר צוות'}</span>
                   </div>
                 </div>
                 <div className="workload-card-stats">

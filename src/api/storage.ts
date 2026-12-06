@@ -46,10 +46,16 @@ export function loadFromLocalStorage<T>(key: string, fallback: T): T {
 /**
  * Generic safe JSON saver to localStorage
  */
-export function saveToLocalStorage<T>(key: string, value: T): void {
+export function saveToLocalStorage<T>(
+  key: string,
+  value: T,
+  options?: { skipDiskSync?: boolean }
+): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-    scheduleDiskSync();
+    if (!options?.skipDiskSync) {
+      scheduleDiskSync();
+    }
   } catch (err) {
     console.error(`[TaskBoard Storage] Failed saving key "${key}":`, err);
   }
@@ -82,6 +88,8 @@ export function enforceAdminPrivileges(users: User[]): User[] {
 // Debounced background sync to local disk storage via Vite API endpoint
 let syncTimeout: any = null;
 let hasHydratedFromDisk = false;
+let lastConfirmedDiskTimestamp = '';
+let isSyncInFlight = false;
 
 export function markDiskHydrated() {
   hasHydratedFromDisk = true;
@@ -91,39 +99,70 @@ export function isDiskHydrated() {
   return hasHydratedFromDisk;
 }
 
+export function hasPendingDiskSync() {
+  return Boolean(syncTimeout) || isSyncInFlight;
+}
+
+export function getLastConfirmedDiskTimestamp() {
+  return lastConfirmedDiskTimestamp;
+}
+
+export function setLastConfirmedDiskTimestamp(ts: string) {
+  if (ts) lastConfirmedDiskTimestamp = ts;
+}
+
 function scheduleDiskSync() {
   // Never overwrite disk database with unhydrated initial state
   if (!hasHydratedFromDisk) return;
   if (syncTimeout) clearTimeout(syncTimeout);
   syncTimeout = setTimeout(() => {
+    syncTimeout = null;
     syncAllToDisk();
   }, 500);
 }
 
-export async function syncAllToDisk() {
-  if (typeof window === 'undefined') return;
+export async function syncAllToDisk(overridePayload?: {
+  users?: User[] | null;
+  tasks?: Task[] | null;
+  projects?: Project[] | null;
+  teams?: Team[] | null;
+  columns?: Column[] | null;
+  versions?: ProjectVersion[] | null;
+}) {
+  if (typeof window === 'undefined') return null;
+  isSyncInFlight = true;
   try {
     const payload = {
-      users: loadFromLocalStorage(STORAGE_KEYS.USERS, null),
-      tasks: loadFromLocalStorage(STORAGE_KEYS.TASKS, null),
-      projects: loadFromLocalStorage(STORAGE_KEYS.PROJECTS, null),
-      teams: loadFromLocalStorage(STORAGE_KEYS.TEAMS, null),
-      columns: loadFromLocalStorage(STORAGE_KEYS.COLUMNS, null),
-      versions: loadFromLocalStorage(STORAGE_KEYS.VERSIONS, null),
+      users: overridePayload?.users ?? loadFromLocalStorage(STORAGE_KEYS.USERS, null),
+      tasks: overridePayload?.tasks ?? loadFromLocalStorage(STORAGE_KEYS.TASKS, null),
+      projects: overridePayload?.projects ?? loadFromLocalStorage(STORAGE_KEYS.PROJECTS, null),
+      teams: overridePayload?.teams ?? loadFromLocalStorage(STORAGE_KEYS.TEAMS, null),
+      columns: overridePayload?.columns ?? loadFromLocalStorage(STORAGE_KEYS.COLUMNS, null),
+      versions: overridePayload?.versions ?? loadFromLocalStorage(STORAGE_KEYS.VERSIONS, null),
       updatedAt: new Date().toISOString(),
     };
 
     // If no data loaded yet, skip saving empty payload
-    if (!payload.tasks && !payload.users) return;
+    if (!payload.tasks && !payload.users) return null;
 
-    await fetch('/api/storage', {
+    const res = await fetch('/api/storage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload, null, 2),
-    }).catch(() => {
-      // Quietly ignore if backend /api/storage is unavailable
     });
-  } catch (e) {}
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.updatedAt) {
+        lastConfirmedDiskTimestamp = data.updatedAt;
+      }
+      return data;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  } finally {
+    isSyncInFlight = false;
+  }
 }
 
 /**

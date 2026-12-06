@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Power,
   Clock,
@@ -17,6 +17,15 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
   const [selectedMinutes, setSelectedMinutes] = useState(5);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionDone, setActionDone] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -53,6 +62,9 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
   return (
     <div
       className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="סגירת שרת המערכת"
       style={{
         position: 'fixed',
         inset: 0,
@@ -69,13 +81,13 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
       <div
         className="modal-box"
         style={{
-          backgroundColor: 'var(--card-bg, #ffffff)',
+          backgroundColor: 'var(--bg-surface, #ffffff)',
           color: 'var(--text-primary, #1e293b)',
           borderRadius: '16px',
           maxWidth: '520px',
           width: '100%',
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-          border: '1px solid var(--border-color, #e2e8f0)',
+          border: '1px solid var(--border, #e2e8f0)',
           overflow: 'hidden',
           direction: 'rtl',
         }}
@@ -88,7 +100,7 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '20px 24px',
-            borderBottom: '1px solid var(--border-color, #e2e8f0)',
+            borderBottom: '1px solid var(--border, #e2e8f0)',
             backgroundColor: 'rgba(239, 68, 68, 0.05)',
           }}
         >
@@ -111,7 +123,7 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
               <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700 }}>
                 סגירת שרת המערכת (לכלל המשתמשים)
               </h3>
-              <span style={{ fontSize: '12px', color: '#64748B' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary, #64748B)' }}>
                 פעולה זו תשפיע על כל חברי הצוות והמחשבים המחוברים ברשת
               </span>
             </div>
@@ -119,11 +131,12 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
           <button
             type="button"
             onClick={onClose}
+            aria-label="סגור חלון"
             style={{
               background: 'none',
               border: 'none',
               cursor: 'pointer',
-              color: '#94A3B8',
+              color: 'var(--text-muted, #94A3B8)',
               padding: '6px',
               borderRadius: '8px',
             }}
@@ -172,9 +185,9 @@ export function ShutdownModal({ isOpen, onClose }: ShutdownModalProps) {
                       style={{
                         padding: '4px 12px',
                         borderRadius: '6px',
-                        border: selectedMinutes === mins ? '2px solid #3B82F6' : '1px solid #CBD5E1',
+                        border: selectedMinutes === mins ? '2px solid #3B82F6' : '1px solid var(--border, #CBD5E1)',
                         backgroundColor: selectedMinutes === mins ? '#3B82F6' : 'transparent',
-                        color: selectedMinutes === mins ? '#FFFFFF' : '#475569',
+                        color: selectedMinutes === mins ? '#FFFFFF' : 'var(--text-secondary, #475569)',
                         fontWeight: selectedMinutes === mins ? 600 : 400,
                         cursor: 'pointer',
                         fontSize: '13px',

@@ -356,7 +356,10 @@ textarea.field {
 .app-layout {
   display: grid;
   grid-template-rows: 60px 1fr;
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
+  width: 100%;
+  max-width: 100vw;
   overflow: hidden;
 }
 
@@ -372,6 +375,8 @@ textarea.field {
   border-block-end: 1px solid var(--border);
   z-index: 50;
   gap: var(--s3);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .nav-brand-group {
@@ -649,9 +654,17 @@ textarea.field {
 
 .layout-body {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 260px 1fr;
   min-height: 0;
   height: 100%;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+.mobile-sidebar-backdrop {
+  display: none;
 }
 
 .app-sidebar {
@@ -662,6 +675,8 @@ textarea.field {
   flex-direction: column;
   gap: var(--s4);
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
 }
 
 .sidebar-section {
@@ -1287,6 +1302,10 @@ textarea.field {
   border: 2px dashed var(--primary);
   box-shadow: none;
 }
+.task-card.is-drop-target {
+  border-color: var(--primary);
+  box-shadow: 0 -3px 0 0 var(--primary), var(--shadow-card-hover);
+}
 .task-card.card-lifted {
   box-shadow: var(--shadow-xl);
   transform: rotate(2deg) scale(1.02);
@@ -1404,35 +1423,40 @@ textarea.field {
 
 .list-table-wrap {
   flex: 1;
-  overflow-y: auto;
+  overflow: auto;
 }
 
 .list-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   text-align: start;
 }
 
 .list-table thead {
   position: sticky;
   top: 0;
-  background: var(--bg-app);
+  background: var(--glass-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   z-index: 10;
-  border-bottom: 1px solid var(--border);
 }
 
 .list-table th {
-  padding: var(--s3) var(--s4);
-  font-size: 12px;
-  font-weight: 600;
+  padding: 11px var(--s4);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-secondary);
   white-space: nowrap;
+  border-bottom: 1.5px solid var(--border);
+  background: transparent;
 }
 
 .sortable-th {
   cursor: pointer;
   user-select: none;
-  transition: background var(--t);
+  transition: background var(--t), color var(--t);
 }
 .sortable-th:hover {
   background: var(--bg-hover);
@@ -1445,7 +1469,11 @@ textarea.field {
 }
 .sort-icon-muted {
   color: var(--text-muted);
-  opacity: 0.5;
+  opacity: 0.45;
+  transition: opacity var(--t);
+}
+.sortable-th:hover .sort-icon-muted {
+  opacity: 0.85;
 }
 .sort-icon-active {
   color: var(--primary);
@@ -1460,22 +1488,35 @@ textarea.field {
   color: var(--primary);
 }
 
-.list-row {
-  border-bottom: 1px solid var(--border-subtle);
+.list-table tbody tr {
   transition: background var(--t);
+}
+
+.list-table tbody tr:nth-child(even) {
+  background: rgba(148, 163, 184, 0.035);
+}
+
+.list-row {
   position: relative;
 }
+.list-table tbody tr:hover,
 .list-row:hover {
-  background: var(--bg-hover);
+  background: var(--primary-soft);
 }
 .list-row.is-completed {
-  opacity: 0.78;
+  opacity: 0.84;
 }
 
 .list-table td {
-  padding: 8px var(--s4);
+  padding: 10px var(--s4);
   font-size: 13px;
   vertical-align: middle;
+  border-bottom: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .row-check-btn {
@@ -1513,7 +1554,7 @@ textarea.field {
 }
 .task-row-title.strikethrough {
   text-decoration: line-through;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .btn-row-pencil {
@@ -1565,19 +1606,21 @@ textarea.field {
 .list-subtasks-pill, .list-comments-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: 11px;
+  font-weight: 600;
   color: var(--text-secondary);
   background: var(--bg-app);
-  padding: 1px 6px;
-  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 7px;
+  border-radius: var(--r-full);
   flex: none;
 }
 
 /* Inline Selects */
 .status-inline-select, .prio-inline-select {
-  height: 28px;
-  padding-inline: 6px;
+  height: 30px;
+  padding-inline: 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
@@ -1585,10 +1628,15 @@ textarea.field {
   font-weight: 600;
   outline: none;
   cursor: pointer;
-  transition: border-color var(--t);
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t), box-shadow var(--t), background var(--t);
 }
 .status-inline-select:hover, .prio-inline-select:hover {
   border-color: var(--border-focus);
+}
+.status-inline-select:focus, .prio-inline-select:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .table-assignee-select-wrap {
@@ -1597,19 +1645,26 @@ textarea.field {
   gap: 6px;
 }
 .assignee-inline-select {
-  height: 28px;
-  padding-inline: 4px;
+  height: 30px;
+  padding-inline: 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-primary);
   outline: none;
   cursor: pointer;
-  max-width: 130px;
+  max-width: 140px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .assignee-inline-select:hover {
   border-color: var(--border-focus);
+}
+.assignee-inline-select:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 /* Inline Date Picker */
@@ -1619,18 +1674,24 @@ textarea.field {
   gap: 4px;
 }
 .table-date-input {
-  height: 26px;
-  padding-inline: 4px;
+  height: 30px;
+  padding-inline: 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-primary);
   outline: none;
   cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .table-date-input:hover {
   border-color: var(--border-focus);
+}
+.table-date-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .btn-clear-date {
   width: 18px;
@@ -2274,6 +2335,8 @@ textarea.field {
 .drawer-title-input {
   font-size: 20px;
   font-weight: 700;
+  font-family: inherit;
+  line-height: 1.35;
   color: var(--text-primary);
   border: 1px solid transparent;
   border-radius: var(--r-md);
@@ -2281,6 +2344,8 @@ textarea.field {
   width: 100%;
   background: transparent;
   outline: none;
+  resize: none;
+  overflow-wrap: break-word;
   transition: all var(--t);
 }
 .drawer-title-input:hover {
@@ -2307,6 +2372,11 @@ textarea.field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+}
+.prop-value {
+  min-width: 0;
+  max-width: 100%;
 }
 .prop-label {
   font-size: 12px;
@@ -2316,6 +2386,10 @@ textarea.field {
 .prop-select, .prop-date-input {
   height: 34px;
   font-size: 12.5px;
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 /* Drawer Tags */
@@ -3149,6 +3223,8 @@ textarea.field {
   padding: 4px var(--s2);
   border-radius: var(--r-md);
   transition: background var(--t);
+  min-width: 0;
+  gap: 4px;
 }
 .team-node-header:hover {
   background: var(--bg-hover);
@@ -3161,6 +3237,8 @@ textarea.field {
   align-items: center;
   gap: 6px;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-align: start;
   background: transparent;
   padding: 0;
@@ -3183,6 +3261,7 @@ textarea.field {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex: none;
   opacity: 0;
   transition: opacity var(--t);
 }
@@ -3208,16 +3287,19 @@ textarea.field {
   gap: 2px;
   padding-inline-start: var(--s3);
   margin-top: 1px;
+  min-width: 0;
 }
 .project-nav-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   height: 32px;
   padding-inline: var(--s2);
   border-radius: var(--r-md);
   transition: all var(--t);
   position: relative;
+  min-width: 0;
 }
 .project-nav-row:hover {
   background: var(--bg-hover);
@@ -3232,6 +3314,8 @@ textarea.field {
   align-items: center;
   gap: 6px;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-align: start;
   background: transparent;
   font-size: 12.5px;
@@ -3239,6 +3323,7 @@ textarea.field {
   padding: 0;
 }
 .project-edit-hover-btn {
+  flex: none;
   opacity: 0;
   color: var(--text-muted);
   width: 20px;
@@ -3934,10 +4019,18 @@ textarea.field {
 
 .admin-users-table-wrap {
   overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .admin-table {
   width: 100%;
+}
+
+.admin-table td {
+  padding: 12px var(--s4);
 }
 
 .user-table-name {
@@ -3959,18 +4052,25 @@ textarea.field {
 }
 
 .role-select-box {
-  height: 30px;
+  height: 32px;
   border-radius: var(--r-sm);
-  padding-inline: 8px;
+  padding-inline: 10px;
   font-size: 12.5px;
   font-weight: 600;
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-primary);
   cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t), box-shadow var(--t);
+}
+.role-select-box:hover {
+  border-color: var(--border-focus);
 }
 .role-select-box:focus {
-  border-color: var(--primary);
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .admin-user-inactive {
@@ -4849,6 +4949,7 @@ textarea.field {
 
 .gantt-layout-grid {
   display: flex;
+  width: max-content;
   min-width: 100%;
 }
 
@@ -4872,7 +4973,7 @@ textarea.field {
   font-size: 13px;
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border);
-  background: var(--bg-surface-raised);
+  background: var(--bg-surface-elevated);
   position: sticky;
   top: 0;
   z-index: 25;
@@ -5164,8 +5265,9 @@ textarea.field {
 .versions-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 .btn-version-manager-inline {
   display: inline-flex;
@@ -5351,12 +5453,39 @@ textarea.field {
   .layout-body {
     grid-template-columns: 64px 1fr;
   }
+  .app-sidebar {
+    padding: var(--s3) var(--s2);
+    align-items: stretch;
+  }
   .app-sidebar .project-label,
   .app-sidebar .project-key-tag,
   .app-sidebar .sidebar-section-title,
   .app-sidebar .sidebar-footer-card,
-  .app-sidebar .active-tag {
+  .app-sidebar .active-tag,
+  .app-sidebar .btn-sidebar-add,
+  .app-sidebar .team-node-actions,
+  .app-sidebar .team-node-title,
+  .app-sidebar .team-collapse-toggle-btn,
+  .app-sidebar .team-no-projects-hint,
+  .app-sidebar .brand-badge,
+  .app-sidebar .admin-badge,
+  .app-sidebar .team-collapsed-count-pill,
+  .app-sidebar .project-edit-hover-btn {
     display: none;
+  }
+  .app-sidebar .sidebar-section-header {
+    display: none;
+  }
+  .app-sidebar .team-node-projects {
+    padding-inline-start: 0;
+    align-items: center;
+  }
+  .app-sidebar .team-node-header,
+  .app-sidebar .team-node-label-btn,
+  .app-sidebar .project-nav-row,
+  .app-sidebar .project-row-btn {
+    justify-content: center;
+    padding-inline: 0;
   }
   .sidebar-nav-item {
     justify-content: center;
@@ -5371,12 +5500,164 @@ textarea.field {
   .layout-body {
     grid-template-columns: 1fr;
   }
+  .mobile-menu-btn {
+    display: grid;
+    flex: none;
+  }
+  .mobile-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 60px 0 0 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 940;
+  }
   .app-sidebar {
+    display: none;
+  }
+  .app-sidebar.mobile-open {
+    display: flex;
+    position: fixed;
+    top: 60px;
+    bottom: 0;
+    inset-inline-start: 0;
+    width: min(280px, 85vw);
+    z-index: 950;
+    box-shadow: var(--shadow-xl);
+    padding: var(--s4) var(--s3);
+  }
+  .app-sidebar.mobile-open .project-label,
+  .app-sidebar.mobile-open .team-node-title {
+    display: block;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .app-sidebar.mobile-open .project-key-tag,
+  .app-sidebar.mobile-open .sidebar-section-title,
+  .app-sidebar.mobile-open .active-tag,
+  .app-sidebar.mobile-open .btn-sidebar-add,
+  .app-sidebar.mobile-open .team-node-actions,
+  .app-sidebar.mobile-open .team-collapse-toggle-btn,
+  .app-sidebar.mobile-open .team-no-projects-hint,
+  .app-sidebar.mobile-open .brand-badge,
+  .app-sidebar.mobile-open .admin-badge,
+  .app-sidebar.mobile-open .team-collapsed-count-pill,
+  .app-sidebar.mobile-open .project-edit-hover-btn {
+    display: inline-flex;
+  }
+  .app-sidebar.mobile-open .sidebar-section-header {
+    display: flex;
+  }
+  .app-sidebar.mobile-open .sidebar-footer-card {
+    display: block;
+  }
+  .app-sidebar.mobile-open .team-node-projects {
+    padding-inline-start: var(--s3);
+    align-items: stretch;
+  }
+  .app-sidebar.mobile-open .team-node-header,
+  .app-sidebar.mobile-open .team-node-label-btn,
+  .app-sidebar.mobile-open .project-nav-row,
+  .app-sidebar.mobile-open .project-row-btn,
+  .app-sidebar.mobile-open .sidebar-nav-item {
+    display: flex;
+    justify-content: flex-start;
+    padding-inline: var(--s2);
+    min-width: 0;
+  }
+  .top-navbar {
+    padding-inline: var(--s2);
+    gap: 6px;
+  }
+  .nav-brand-group {
+    min-width: 0;
+    gap: 6px;
+    flex: none;
+  }
+  .brand-title {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .brand-badge,
+  .search-kbd-hint,
+  .topbar-user-info {
     display: none;
   }
   .search-bar-wrap {
     width: auto;
     flex: 1;
+    min-width: 60px;
+    padding-inline: var(--s2);
+    height: 34px;
+  }
+  .nav-actions-group {
+    gap: 4px;
+    flex: none;
+  }
+  .btn-create-task {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .btn-create-task span {
+    display: none;
+  }
+  .topbar-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .topbar-user-pill {
+    padding: 2px;
+  }
+  .main-content-viewport {
+    padding: var(--s3);
+  }
+  .project-badge-title {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .project-badge-title > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .project-heading {
+    flex-wrap: wrap;
+    font-size: 18px;
+  }
+  .project-desc-subtitle {
+    overflow-wrap: break-word;
+  }
+  .view-mode-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+  .view-tab-btn {
+    white-space: nowrap;
+    flex: none;
+  }
+  .filters-toolbar-main {
+    flex-wrap: wrap;
+  }
+  .filter-item-search {
+    min-width: 0;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+  .admin-header-banner,
+  .admin-tabs-nav,
+  .admin-db-status-strip,
+  .gantt-controls-bar {
+    flex-wrap: wrap;
+  }
+  .admin-users-table-wrap,
+  .versions-table-wrap,
+  .list-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
   }
   .board-column {
     width: 280px;
@@ -5390,6 +5671,39 @@ textarea.field {
   .stats-grid {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+@media (max-width: 640px) {
+  .brand-names {
+    display: none;
+  }
+  .drawer-props-grid,
+  .form-row-grid {
+    grid-template-columns: 1fr;
+  }
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .gantt-tasks-sidebar {
+    width: 175px;
+    min-width: 175px;
+  }
+  .task-title-clamp {
+    max-width: 85px;
+  }
+}
+
+[data-theme='dark'] input[type='date'],
+[data-theme='dark'] input[type='datetime-local'],
+[data-theme='dark'] input[type='time'] {
+  color-scheme: dark;
+}
+
+[data-theme='dark'] input[type='date']::-webkit-calendar-picker-indicator,
+[data-theme='dark'] input[type='datetime-local']::-webkit-calendar-picker-indicator,
+[data-theme='dark'] input[type='time']::-webkit-calendar-picker-indicator {
+  opacity: 0.85;
+  cursor: pointer;
 }
 
 /* ==========================================================================

@@ -31,6 +31,15 @@ export function EditColumnModal({
     }
   }, [isOpen, column]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !column) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -53,7 +62,7 @@ export function EditColumnModal({
               <p className="modal-subtitle">שינוי שם העמודה והצבע המזהה שלה בלוח</p>
             </div>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="סגור חלון">
             <X size={18} />
           </button>
         </header>
@@ -79,6 +88,7 @@ export function EditColumnModal({
                   <button
                     key={c}
                     type="button"
+                    aria-label={`בחר צבע ${c}`}
                     className={`color-pick-circle ${color === c ? 'active' : ''}`}
                     style={{ backgroundColor: c }}
                     onClick={() => setColor(c)}

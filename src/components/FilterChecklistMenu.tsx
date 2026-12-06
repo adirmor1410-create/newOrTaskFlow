@@ -32,6 +32,7 @@ interface FilterChecklistMenuProps {
   columns: Column[];
   users: User[];
   tags?: Tag[];
+  currentUserId?: number;
   filterState: FilterState;
   onTogglePriority: (p: Priority) => void;
   onToggleAssignee: (id: number | 'unassigned') => void;
@@ -49,6 +50,7 @@ export function FilterChecklistMenu({
   columns,
   users,
   tags,
+  currentUserId,
   filterState,
   onTogglePriority,
   onToggleAssignee,
@@ -134,9 +136,12 @@ export function FilterChecklistMenu({
     (t) => t.subtasks && t.subtasks.length > 0
   ).length;
 
-  const myTasksCount = tasks.filter(
-    (t) => (t.assignee_id || t.assigneeId) === ME
-  ).length;
+  const activeUid = currentUserId ?? ME;
+  const myTasksCount = tasks.filter((t) => {
+    const assigneeId = t.assignee_id !== undefined ? t.assignee_id : t.assigneeId;
+    const minionIds = t.minion_ids || t.minionIds || [];
+    return assigneeId === activeUid || minionIds.includes(activeUid);
+  }).length;
 
   return (
     <div className="filter-checklist-wrapper" ref={menuRef}>

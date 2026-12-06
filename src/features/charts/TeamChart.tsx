@@ -23,6 +23,7 @@ interface TeamChartProps {
   columns: Column[];
   users: User[];
   currentUserId?: number;
+  mineOnly?: boolean;
   versions?: ProjectVersion[];
   onCreateVersion?: (name: string, releaseDate?: string) => ProjectVersion;
   onOpenVersionManager?: () => void;
@@ -40,6 +41,7 @@ export function TeamChart({
   columns,
   users,
   currentUserId,
+  mineOnly = false,
   versions = [],
   onCreateVersion,
   onOpenVersionManager,
@@ -58,15 +60,56 @@ export function TeamChart({
 
   const teamProjectIds = useMemo(() => new Set(teamProjects.map((p) => p.id)), [teamProjects]);
 
-  // Tasks belonging to this team's projects
+  // Tasks belonging to this team's projects (respects sidebar "המשימות שלי" toggle)
   const teamTasks = useMemo(() => {
-    return tasks.filter((t) => teamProjectIds.has(t.project_id || t.projectId));
-  }, [tasks, teamProjectIds]);
+    return tasks.filter((t) => {
+      if (!teamProjectIds.has(t.project_id || t.projectId)) return false;
+      if (mineOnly && currentUserId !== undefined) {
+        const assigneeId = t.assignee_id !== undefined ? t.assignee_id : t.assigneeId;
+        const minionIds = t.minion_ids || t.minionIds || [];
+        if (assigneeId !== currentUserId && !minionIds.includes(currentUserId)) return false;
+      }
+      return true;
+    });
+  }, [tasks, teamProjectIds, mineOnly, currentUserId]);
 
   const doneColIds = useMemo(() => {
     return new Set(
       columns
-        .filter((c) => c.name.includes('הושלם') || c.name.toLowerCase().includes('done'))
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('הושלם') || n.includes('done') || n.includes('סיום') || n.includes('סגור') || c.id % 100 === 4 || c.id === 4;
+        })
+        .map((c) => c.id)
+    );
+  }, [columns]);
+
+  const todoColIds = useMemo(() => {
+    const byProject = new Map<number, number>();
+    [...columns]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .forEach((c) => {
+        const pid = c.project_id || c.projectId;
+        if (!byProject.has(pid)) byProject.set(pid, c.id);
+      });
+    return new Set(
+      columns
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          const pid = c.project_id || c.projectId;
+          return n.includes('לביצוע') || n.includes('todo') || n.includes('backlog') || byProject.get(pid) === c.id;
+        })
+        .map((c) => c.id)
+    );
+  }, [columns]);
+
+  const cancelledColIds = useMemo(() => {
+    return new Set(
+      columns
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('בוטל') || n.includes('cancel') || c.id % 100 === 6 || c.id === 6;
+        })
         .map((c) => c.id)
     );
   }, [columns]);
@@ -77,7 +120,8 @@ export function TeamChart({
     (t) =>
       (t.due_date || t.dueDate) !== null &&
       diffDays((t.due_date || t.dueDate)!) < 0 &&
-      !doneColIds.has(t.column_id || t.columnId)
+      !doneColIds.has(t.column_id || t.columnId) &&
+      !cancelledColIds.has(t.column_id || t.columnId)
   ).length;
 
   const completionPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
@@ -87,11 +131,14 @@ export function TeamChart({
     return teamProjects.map((p) => {
       const pTasks = teamTasks.filter((t) => (t.project_id || t.projectId) === p.id);
       const pDone = pTasks.filter((t) => doneColIds.has(t.column_id || t.columnId)).length;
-      const pInProgress = pTasks.filter((t) => {
-        const col = columns.find((c) => c.id === (t.column_id || t.columnId));
-        return col && (col.name.includes('בעבודה') || col.name.toLowerCase().includes('progress'));
+      const pTodo = pTasks.filter((t) => {
+        const cid = t.column_id || t.columnId;
+        return !doneColIds.has(cid) && !cancelledColIds.has(cid) && todoColIds.has(cid);
       }).length;
-      const pTodo = Math.max(0, pTasks.length - pDone - pInProgress);
+      const pInProgress = pTasks.filter((t) => {
+        const cid = t.column_id || t.columnId;
+        return !doneColIds.has(cid) && !cancelledColIds.has(cid) && !todoColIds.has(cid);
+      }).length;
       const pct = pTasks.length > 0 ? Math.round((pDone / pTasks.length) * 100) : 0;
 
       return {
@@ -99,11 +146,11 @@ export function TeamChart({
         total: pTasks.length,
         done: pDone,
         inProgress: pInProgress,
-        todo: pTodo,
+        todo: Math.max(0, pTodo),
         pct,
       };
     });
-  }, [teamProjects, teamTasks, columns, doneColIds]);
+  }, [teamProjects, teamTasks, doneColIds, todoColIds, cancelledColIds]);
 
   // Team Workload
   const memberWorkload = useMemo(() => {
@@ -370,7 +417,7 @@ export function TeamChart({
               </div>
               <div className="workload-card-stats">
                 <div className="workload-numbers">
-                  <span>{uTotal} משימות</span>
+                  <span>{uTotal === 1 ? 'משימה אחת' : `${uTotal} משימות`}</span>
                   <span className="text-success">{uDone} הושלמו ({pct}%)</span>
                 </div>
                 <ProgressBar value={uDone} max={uTotal || 1} height={6} />

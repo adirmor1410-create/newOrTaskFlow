@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   closestCorners,
   DndContext,
@@ -63,6 +63,7 @@ interface BoardProps {
   onCreateVersion?: (name: string, releaseDate?: string) => ProjectVersion;
   onOpenVersionManager?: () => void;
   onUpdateTask: (id: number, patch: Partial<Task>) => void;
+  onMoveTask?: (taskId: number, targetColumnId: number, overTaskId?: number) => void;
   onDeleteTask: (id: number) => void;
   onAddTask: (columnId: number, title: string, extra?: Partial<Task>) => void;
   onAddColumn: (name: string, color?: string) => void;
@@ -86,6 +87,7 @@ export function Board({
   onCreateVersion,
   onOpenVersionManager,
   onUpdateTask,
+  onMoveTask,
   onDeleteTask,
   onAddTask,
   onAddColumn,
@@ -95,6 +97,7 @@ export function Board({
 }: BoardProps) {
   const [openTaskId, setOpenTaskId] = useState<number | null>(null);
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
+  const addColZoneRef = useRef<HTMLDivElement>(null);
 
   // Column Editing Modal
   const [columnToEdit, setColumnToEdit] = useState<ColumnType | null>(null);
@@ -159,6 +162,12 @@ export function Board({
     );
   };
 
+  const toggleTag = (tagId: number) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((item) => item !== tagId) : [...prev, tagId]
+    );
+  };
+
   // Filtered visible tasks with multi-category support
   const visibleTasks = useMemo(() => {
     return projectTasks.filter((t) => {
@@ -214,6 +223,14 @@ export function Board({
         return false;
       }
 
+      // 8. Tags
+      if (selectedTagIds.length > 0) {
+        const taskTagIds = t.tag_ids || t.tagIds || [];
+        if (!selectedTagIds.some((tid) => taskTagIds.includes(tid))) {
+          return false;
+        }
+      }
+
       return true;
     });
   }, [
@@ -221,9 +238,11 @@ export function Board({
     query,
     selectedPriorities,
     mineOnly,
+    currentUserId,
     selectedAssigneeIds,
     selectedColumnIds,
     selectedVersions,
+    selectedTagIds,
     overdueOnly,
     hasSubtasksOnly,
   ]);
@@ -234,6 +253,7 @@ export function Board({
       selectedAssigneeIds.length > 0 ||
       selectedColumnIds.length > 0 ||
       selectedVersions.length > 0 ||
+      selectedTagIds.length > 0 ||
       overdueOnly ||
       hasSubtasksOnly ||
       mineOnly
@@ -261,9 +281,28 @@ export function Board({
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setDraggedTaskId(null);
-    if (over) {
-      const colId = Number(over.id);
-      onUpdateTask(Number(active.id), { column_id: colId, columnId: colId });
+    if (!over) return;
+
+    const activeTaskId = Number(active.id);
+    const overData = over.data.current as { type?: string; task?: Task; colId?: number } | undefined;
+
+    if (overData?.type === 'task' && overData.task) {
+      const targetColId = overData.task.column_id || overData.task.columnId;
+      if (onMoveTask) {
+        onMoveTask(activeTaskId, targetColId, overData.task.id);
+      } else {
+        onUpdateTask(activeTaskId, { column_id: targetColId, columnId: targetColId });
+      }
+      return;
+    }
+
+    const colId = overData?.colId ?? Number(over.id);
+    if (!isNaN(colId)) {
+      if (onMoveTask) {
+        onMoveTask(activeTaskId, colId);
+      } else {
+        onUpdateTask(activeTaskId, { column_id: colId, columnId: colId });
+      }
     }
   };
 
@@ -313,11 +352,13 @@ export function Board({
             columns={projectColumns}
             users={users}
             tags={tags}
+            currentUserId={currentUserId}
             filterState={{
               priorities: selectedPriorities,
               assigneeIds: selectedAssigneeIds,
               columnIds: selectedColumnIds,
               versions: selectedVersions,
+              tagIds: selectedTagIds,
               mineOnly,
               overdueOnly,
               hasSubtasksOnly,
@@ -326,24 +367,12 @@ export function Board({
             onToggleAssignee={toggleAssignee}
             onToggleColumn={toggleColumn}
             onToggleVersion={toggleVersion}
+            onToggleTag={toggleTag}
             onToggleMineOnly={onToggleMineOnly}
             onToggleOverdueOnly={() => setOverdueOnly(!overdueOnly)}
             onToggleHasSubtasksOnly={() => setHasSubtasksOnly(!hasSubtasksOnly)}
             onClearAll={clearAllFilters}
           />
-
-          {/* Version Management Trigger */}
-          {onOpenVersionManager && (
-            <button
-              type="button"
-              className="btn-filter-checklist"
-              onClick={onOpenVersionManager}
-              title="ניהול גרסאות ותאריכי שחרור"
-            >
-              <Milestone size={14} />
-              <span>גרסאות ({versions.length})</span>
-            </button>
-          )}
 
           {/* Counter and clear button */}
           <div className="filters-end-group">
@@ -443,6 +472,23 @@ export function Board({
               </button>
             ))}
 
+            {selectedTagIds.map((tid) => {
+              const tg = tags.find((t) => t.id === tid);
+              return (
+                <button
+                  key={tid}
+                  type="button"
+                  className="active-pill"
+                  onClick={() => toggleTag(tid)}
+                  title="הסר מסנן תגית"
+                >
+                  <span className="status-dot" style={{ backgroundColor: tg?.color || '#888' }} />
+                  <span>{tg?.name || `תגית ${tid}`}</span>
+                  <X size={12} className="pill-x-icon" />
+                </button>
+              );
+            })}
+
             {mineOnly && (
               <button
                 type="button"
@@ -519,7 +565,9 @@ export function Board({
         >
           <div className="kanban-board-canvas">
             {projectColumns.map((col) => {
-              const colTasks = visibleTasks.filter((t) => (t.column_id || t.columnId) === col.id);
+              const colTasks = visibleTasks
+                .filter((t) => (t.column_id || t.columnId) === col.id)
+                .sort((a, b) => (a.sort_order ?? a.id) - (b.sort_order ?? b.id));
               return (
                 <Column
                   key={col.id}
@@ -540,7 +588,7 @@ export function Board({
             })}
 
             {/* Kanban Add Column Column */}
-            <div className="kanban-add-column-zone">
+            <div className="kanban-add-column-zone" ref={addColZoneRef}>
               {isAddingKanbanCol ? (
                 <div className="inline-add-col-card">
                   <input
@@ -577,7 +625,10 @@ export function Board({
                 <button
                   type="button"
                   className="btn-add-kanban-col"
-                  onClick={() => setIsAddingKanbanCol(true)}
+                  onClick={() => {
+                    setIsAddingKanbanCol(true);
+                    setTimeout(() => addColZoneRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'end', block: 'nearest' }), 50);
+                  }}
                 >
                   <Plus size={16} />
                   <span>הוסף עמודה לפרויקט</span>

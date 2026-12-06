@@ -34,7 +34,44 @@ export function GlobalChart({
   const totalTasks = tasks.length;
 
   const doneColIds = useMemo(() => {
-    return new Set(columns.filter((c) => c.name.includes('הושלם') || c.name.toLowerCase().includes('done')).map((c) => c.id));
+    return new Set(
+      columns
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('הושלם') || n.includes('done') || n.includes('סיום') || n.includes('סגור') || c.id % 100 === 4 || c.id === 4;
+        })
+        .map((c) => c.id)
+    );
+  }, [columns]);
+
+  const todoColIds = useMemo(() => {
+    const byProject = new Map<number, number>();
+    [...columns]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .forEach((c) => {
+        const pid = c.project_id || c.projectId;
+        if (!byProject.has(pid)) byProject.set(pid, c.id);
+      });
+    return new Set(
+      columns
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          const pid = c.project_id || c.projectId;
+          return n.includes('לביצוע') || n.includes('todo') || n.includes('backlog') || byProject.get(pid) === c.id;
+        })
+        .map((c) => c.id)
+    );
+  }, [columns]);
+
+  const cancelledColIds = useMemo(() => {
+    return new Set(
+      columns
+        .filter((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('בוטל') || n.includes('cancel') || c.id % 100 === 6 || c.id === 6;
+        })
+        .map((c) => c.id)
+    );
   }, [columns]);
 
   const completedTasks = tasks.filter((t) => doneColIds.has(t.column_id || t.columnId)).length;
@@ -47,11 +84,14 @@ export function GlobalChart({
       const teamProjectIds = new Set(teamProjects.map((p) => p.id));
       const teamTasks = tasks.filter((t) => teamProjectIds.has(t.project_id || t.projectId));
       const teamDone = teamTasks.filter((t) => doneColIds.has(t.column_id || t.columnId)).length;
-      const teamInProgress = teamTasks.filter((t) => {
-        const col = columns.find((c) => c.id === (t.column_id || t.columnId));
-        return col && (col.name.includes('בעבודה') || col.name.toLowerCase().includes('progress'));
+      const teamTodo = teamTasks.filter((t) => {
+        const cid = t.column_id || t.columnId;
+        return !doneColIds.has(cid) && !cancelledColIds.has(cid) && todoColIds.has(cid);
       }).length;
-      const teamTodo = teamTasks.length - teamDone - teamInProgress;
+      const teamInProgress = teamTasks.filter((t) => {
+        const cid = t.column_id || t.columnId;
+        return !doneColIds.has(cid) && !cancelledColIds.has(cid) && !todoColIds.has(cid);
+      }).length;
       const pct = teamTasks.length > 0 ? Math.round((teamDone / teamTasks.length) * 100) : 0;
 
       return {
@@ -65,7 +105,7 @@ export function GlobalChart({
         completionRate: pct,
       };
     });
-  }, [teams, projects, tasks, columns, doneColIds]);
+  }, [teams, projects, tasks, doneColIds, todoColIds, cancelledColIds]);
 
   return (
     <div className="analytics-view-container">
@@ -150,7 +190,7 @@ export function GlobalChart({
                 <div className="team-card-actions">
                   <span className="team-projects-count-pill">
                     <FolderKanban size={13} />
-                    <span>{projectsCount} פרויקטים</span>
+                    <span>{projectsCount === 1 ? 'פרויקט אחד' : `${projectsCount} פרויקטים`}</span>
                   </span>
                   <button
                     type="button"

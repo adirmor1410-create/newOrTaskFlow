@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -48,6 +48,15 @@ export function VersionManagementModal({
   const [releaseDate, setReleaseDate] = useState('');
   const [status, setStatus] = useState<'planned' | 'in_progress' | 'released' | 'archived'>('in_progress');
   const [description, setDescription] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -111,7 +120,7 @@ export function VersionManagementModal({
               <p className="modal-subtitle">הגדרה ומעקב אחר גרסאות מוצר, תאריכי שחרור ומשימות משויכות</p>
             </div>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="סגור חלון">
             <X size={18} />
           </button>
         </header>
@@ -251,7 +260,7 @@ export function VersionManagementModal({
                           <td>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 140 }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                <span>{count} משימות</span>
+                                <span>{count === 1 ? 'משימה אחת' : `${count} משימות`}</span>
                                 <span>{doneCount} הושלמו ({pct}%)</span>
                               </div>
                               <div style={{ height: 6, background: 'var(--bg-tertiary, #e2e8f0)', borderRadius: 3, overflow: 'hidden' }}>
@@ -285,8 +294,13 @@ export function VersionManagementModal({
                               <button
                                 type="button"
                                 className="icon-btn xs text-danger"
-                                onClick={() => onDeleteVersion(ver.id)}
+                                onClick={() => {
+                                  if (window.confirm(`האם למחוק את הגרסה "${ver.name}"?`)) {
+                                    onDeleteVersion(ver.id);
+                                  }
+                                }}
                                 title="מחק גרסה"
+                                aria-label={`מחק גרסה ${ver.name}`}
                               >
                                 <Trash2 size={12} />
                               </button>

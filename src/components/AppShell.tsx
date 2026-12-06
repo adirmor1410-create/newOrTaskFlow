@@ -11,6 +11,7 @@ import {
   Layers,
   LayoutGrid,
   Laptop,
+  Menu,
   Monitor,
   Moon,
   Pencil,
@@ -99,6 +100,7 @@ export function AppShell({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>(initialNotifications);
   const notifRef = useRef<HTMLDivElement>(null);
 
@@ -134,18 +136,28 @@ export function AppShell({
     return () => window.removeEventListener('keydown', handleKey);
   }, []);
 
-  // Close notifications on outside click
+  // Close notifications / mobile drawer on outside click or Escape
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
       }
     };
-    if (showNotifications) {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotifications(false);
+        setMobileNavOpen(false);
+      }
+    };
+    if (showNotifications || mobileNavOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      window.addEventListener('keydown', handleEsc);
     }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showNotifications]);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showNotifications, mobileNavOpen]);
 
   const ModeIcon = MODE_ICON[mode];
   const modeLabel = `${he.theme}: ${he.modes[mode]}`;
@@ -181,6 +193,15 @@ export function AppShell({
       {/* Top Navbar */}
       <header className="top-navbar">
         <div className="nav-brand-group">
+          <button
+            type="button"
+            className="icon-btn mobile-menu-btn"
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+            aria-label={mobileNavOpen ? 'סגור תפריט צד' : 'פתח תפריט צד'}
+            aria-expanded={mobileNavOpen}
+          >
+            {mobileNavOpen ? <X size={19} /> : <Menu size={19} />}
+          </button>
           <div className="brand-logo-badge" onClick={onSelectGlobal} style={{ cursor: 'pointer' }} title="חזרה לתרשים הכללי">
             <Layers size={19} className="logo-icon" />
           </div>
@@ -303,6 +324,12 @@ export function AppShell({
           <div
             className={`topbar-user-pill ${(onOpenProfile || onSwitchUser) ? 'clickable' : ''}`}
             onClick={onOpenProfile || onSwitchUser}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && (onOpenProfile || onSwitchUser)) {
+                e.preventDefault();
+                (onOpenProfile || onSwitchUser)?.();
+              }
+            }}
             role={(onOpenProfile || onSwitchUser) ? 'button' : undefined}
             tabIndex={(onOpenProfile || onSwitchUser) ? 0 : undefined}
             title={`מחובר כ: ${activeUser.name} | שם משתמש במחשב: ${activeUser.computer_username || activeUser.computerUsername || activeUser.computer_name || 'מקומי'} (לחץ לצפייה בפרטי משתמש)`}
@@ -321,14 +348,24 @@ export function AppShell({
 
       {/* Main Layout Area */}
       <div className="layout-body">
+        {mobileNavOpen && (
+          <div
+            className="mobile-sidebar-backdrop"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+        )}
         {/* Modern Sidebar with Teams & Projects */}
-        <aside className="app-sidebar" aria-label="תפריט צד ראשי">
+        <aside className={`app-sidebar ${mobileNavOpen ? 'mobile-open' : ''}`} aria-label="תפריט צד ראשי">
           {/* Global Dashboard Navigation Item */}
           <div className="sidebar-section">
             <button
               type="button"
               className={`sidebar-nav-item global-nav-item ${activeNav === 'global' ? 'active' : ''}`}
-              onClick={onSelectGlobal}
+              onClick={() => {
+                onSelectGlobal();
+                setMobileNavOpen(false);
+              }}
             >
               <TrendingUp size={17} className="nav-icon" />
               <span className="project-label" style={{ fontWeight: 600 }}>תרשים כללי (ארגוני)</span>
@@ -340,7 +377,10 @@ export function AppShell({
               <button
                 type="button"
                 className={`sidebar-nav-item admin-nav-item ${activeNav === 'admin' ? 'active' : ''}`}
-                onClick={onSelectAdmin}
+                onClick={() => {
+                  onSelectAdmin();
+                  setMobileNavOpen(false);
+                }}
                 style={{ marginTop: 4 }}
               >
                 <Shield size={17} className="nav-icon text-warning" />
@@ -359,7 +399,10 @@ export function AppShell({
               <button
                 type="button"
                 className="btn-sidebar-add"
-                onClick={onNewTeamClick}
+                onClick={() => {
+                  onNewTeamClick();
+                  setMobileNavOpen(false);
+                }}
                 title="פתיחת צוות חדש"
               >
                 <Plus size={14} />
@@ -390,7 +433,10 @@ export function AppShell({
                       <button
                         type="button"
                         className="team-node-label-btn"
-                        onClick={() => onSelectTeam(t.id)}
+                        onClick={() => {
+                          onSelectTeam(t.id);
+                          setMobileNavOpen(false);
+                        }}
                         title={`מעבר לתרשים צוות: ${t.name}`}
                       >
                         <span className="team-accent-dot" style={{ backgroundColor: t.color }} />
@@ -404,16 +450,24 @@ export function AppShell({
                         <button
                           type="button"
                           className="team-action-icon-btn"
-                          onClick={() => onNewProjectClick(t.id)}
+                          onClick={() => {
+                            onNewProjectClick(t.id);
+                            setMobileNavOpen(false);
+                          }}
                           title={`הוסף פרויקט ל${t.name}`}
+                          aria-label={`הוסף פרויקט ל${t.name}`}
                         >
                           <Plus size={13} />
                         </button>
                         <button
                           type="button"
                           className="team-action-icon-btn"
-                          onClick={() => onEditTeamClick(t)}
+                          onClick={() => {
+                            onEditTeamClick(t);
+                            setMobileNavOpen(false);
+                          }}
                           title="ערוך צוות"
+                          aria-label={`ערוך צוות ${t.name}`}
                         >
                           <Pencil size={11} />
                         </button>
@@ -430,7 +484,10 @@ export function AppShell({
                               <button
                                 type="button"
                                 className="project-row-btn"
-                                onClick={() => onSelectProject(p.id)}
+                                onClick={() => {
+                                  onSelectProject(p.id);
+                                  setMobileNavOpen(false);
+                                }}
                                 title={`${p.name} (${p.description})`}
                               >
                                 <span className="project-color-badge" style={{ backgroundColor: p.color }} />
@@ -443,8 +500,10 @@ export function AppShell({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onEditProjectClick(p);
+                                  setMobileNavOpen(false);
                                 }}
                                 title="ערוך פרויקט"
+                                aria-label={`ערוך פרויקט ${p.name}`}
                               >
                                 <Pencil size={11} />
                               </button>

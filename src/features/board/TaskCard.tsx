@@ -1,5 +1,5 @@
-import { useMemo, useRef, useEffect, type CSSProperties } from 'react';
-import { useDraggable } from '@dnd-kit/core';
+import { useRef, useEffect } from 'react';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { CheckSquare, MessageSquare, MoreHorizontal } from 'lucide-react';
 import { Avatar, DueDate, PriorityBadge, ProgressBar, pvar } from '../../components/ui';
 import type { Tag, Task, User, Project } from '../../api/mock';
@@ -64,7 +64,7 @@ function CardView({ task, project, assignee, minions = [] }: CardProps) {
 
       <div className="card-footer">
         <div className="card-meta-group">
-          {task.dueDate && <DueDate date={task.dueDate} isDone={isTaskDone} />}
+          {(task.due_date || task.dueDate) && <DueDate date={(task.due_date || task.dueDate)!} isDone={isTaskDone} />}
           {task.comments && task.comments.length > 0 && (
             <span className="card-comments-badge" title={`${task.comments.length} תגובות`}>
               <MessageSquare size={13} aria-hidden />
@@ -112,9 +112,18 @@ export function CardOverlay(props: CardProps) {
 }
 
 export function TaskCard(props: CardProps & { onOpen: () => void }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({
     id: props.task.id,
+    data: { type: 'task', task: props.task },
   });
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: `card-${props.task.id}`,
+    data: { type: 'task', task: props.task },
+  });
+  const setNodeRef = (node: HTMLElement | null) => {
+    setDragRef(node);
+    setDropRef(node);
+  };
   const wasDraggedRef = useRef(false);
 
   useEffect(() => {
@@ -140,7 +149,7 @@ export function TaskCard(props: CardProps & { onOpen: () => void }) {
   return (
     <div
       ref={setNodeRef}
-      className={`task-card ${isDragging ? 'is-dragging' : ''}`}
+      className={`task-card ${isDragging ? 'is-dragging' : ''} ${isOver && !isDragging ? 'is-drop-target' : ''}`}
       {...attributes}
       {...listeners}
       onClick={handleClick}

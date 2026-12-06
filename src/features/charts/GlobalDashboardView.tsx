@@ -58,12 +58,15 @@ interface GlobalDashboardViewProps {
   users: User[];
   tags?: Tag[];
   currentUserId?: number;
+  mineOnly?: boolean;
+  onToggleMineOnly?: () => void;
   versions?: ProjectVersion[];
   onCreateVersion?: (name: string, releaseDate?: string) => ProjectVersion;
   onOpenVersionManager?: () => void;
   onSelectTeam: (teamId: number) => void;
   onSelectProject: (projectId: number) => void;
   onUpdateTask: (id: number, patch: Partial<Task>) => void;
+  onMoveTask?: (taskId: number, targetColumnId: number, overTaskId?: number) => void;
   onDeleteTask: (id: number) => void;
   onAddTask: (columnId: number, title: string, extra?: Partial<Task>) => void;
 }
@@ -76,12 +79,15 @@ export function GlobalDashboardView({
   users,
   tags = allTags,
   currentUserId,
+  mineOnly: externalMineOnly,
+  onToggleMineOnly,
   versions = [],
   onCreateVersion,
   onOpenVersionManager,
   onSelectTeam,
   onSelectProject,
   onUpdateTask,
+  onMoveTask,
   onDeleteTask,
   onAddTask,
 }: GlobalDashboardViewProps) {
@@ -94,7 +100,10 @@ export function GlobalDashboardView({
   const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<(number | 'unassigned')[]>([]);
   const [selectedColumnIds, setSelectedColumnIds] = useState<number[]>([]);
   const [selectedVersions, setSelectedVersions] = useState<string[]>([]);
-  const [mineOnly, setMineOnly] = useState(false);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [localMineOnly, setLocalMineOnly] = useState(false);
+  const mineOnly = externalMineOnly !== undefined ? externalMineOnly : localMineOnly;
+  const toggleMineOnly = onToggleMineOnly || (() => setLocalMineOnly((prev) => !prev));
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [hasSubtasksOnly, setHasSubtasksOnly] = useState(false);
 
@@ -229,13 +238,24 @@ export function GlobalDashboardView({
     );
   };
 
+  const toggleTag = (tagId: number) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((item) => item !== tagId) : [...prev, tagId]
+    );
+  };
+
   const clearAllFilters = () => {
     setLocalSearch('');
     setSelectedPriorities([]);
     setSelectedAssigneeIds([]);
     setSelectedColumnIds([]);
     setSelectedVersions([]);
-    setMineOnly(false);
+    setSelectedTagIds([]);
+    if (externalMineOnly !== undefined) {
+      if (externalMineOnly && onToggleMineOnly) onToggleMineOnly();
+    } else {
+      setLocalMineOnly(false);
+    }
     setOverdueOnly(false);
     setHasSubtasksOnly(false);
   };
@@ -275,9 +295,9 @@ export function GlobalDashboardView({
         if (!matchesAssignee) return false;
       }
 
-      // 4. Column / Status Checklist
-      const taskColId = t.column_id || t.columnId;
-      if (selectedColumnIds.length > 0 && !selectedColumnIds.includes(taskColId)) {
+      // 4. Column / Status Checklist (mapped to the 6 global stages)
+      const mappedStageId = getMappedStageId(t);
+      if (selectedColumnIds.length > 0 && !selectedColumnIds.includes(mappedStageId)) {
         return false;
       }
 
@@ -299,6 +319,14 @@ export function GlobalDashboardView({
         return false;
       }
 
+      // 8. Tags
+      if (selectedTagIds.length > 0) {
+        const taskTagIds = t.tag_ids || t.tagIds || [];
+        if (!selectedTagIds.some((tid) => taskTagIds.includes(tid))) {
+          return false;
+        }
+      }
+
       return true;
     });
   }, [
@@ -309,7 +337,9 @@ export function GlobalDashboardView({
     selectedAssigneeIds,
     selectedColumnIds,
     selectedVersions,
+    selectedTagIds,
     mineOnly,
+    currentUserId,
     overdueOnly,
     hasSubtasksOnly,
   ]);
@@ -320,6 +350,7 @@ export function GlobalDashboardView({
       selectedAssigneeIds.length > 0 ||
       selectedColumnIds.length > 0 ||
       selectedVersions.length > 0 ||
+      selectedTagIds.length > 0 ||
       mineOnly ||
       overdueOnly ||
       hasSubtasksOnly
@@ -343,93 +374,107 @@ export function GlobalDashboardView({
     setDraggedTaskId(null);
   };
 
-  const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    setDraggedTaskId(null);
-    if (!over) return;
-
-    const targetStageId = Number(over.id);
-    const taskId = Number(active.id);
-    const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
-
-    const projId = task.project_id || task.projectId;
+  const resolveProjectColumnForStage = (projId: number, targetStageId: number): Column | undefined => {
     const projCols = columns
       .filter((c) => (c.project_id || c.projectId) === projId)
       .sort((a, b) => a.sort_order - b.sort_order);
 
-    let targetCol: Column | undefined;
-    if (projCols.length > 0) {
-      if (targetStageId === 6) {
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return n.includes('בוטל') || n.includes('cancel');
-          }) || projCols[projCols.length - 1];
-      } else if (targetStageId === 5) {
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return (
-              n.includes('תקלה') ||
-              n.includes('bug') ||
-              n.includes('defect') ||
-              n.includes('שגיאה')
-            );
-          }) || (projCols.length >= 5 ? projCols[4] : projCols[projCols.length - 1]);
-      } else if (targetStageId === 4) {
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return (
-              n.includes('הושלם') ||
-              n.includes('done') ||
-              n.includes('סיום') ||
-              n.includes('אושר') ||
-              n.includes('סגור') ||
-              n.includes('deployed')
-            );
-          }) || (projCols.length >= 4 ? projCols[3] : projCols[projCols.length - 1]);
-      } else if (targetStageId === 3) {
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return (
-              n.includes('שילוב') ||
-              n.includes('אינטגרציה') ||
-              n.includes('integration')
-            );
-          }) || (projCols.length >= 3 ? projCols[2] : projCols[0]);
-      } else if (targetStageId === 2) {
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return (
-              n.includes('קוואס') ||
-              n.includes('qa') ||
-              n.includes('בדיקה') ||
-              n.includes('review') ||
-              n.includes('בעבודה') ||
-              n.includes('progress')
-            );
-          }) || (projCols.length > 1 ? projCols[1] : projCols[0]);
-      } else {
-        // targetStageId === 1 (Todo / לביצוע)
-        targetCol =
-          projCols.find((c) => {
-            const n = c.name.toLowerCase();
-            return (
-              n.includes('לביצוע') ||
-              n.includes('todo') ||
-              n.includes('פתוח') ||
-              n.includes('רעיונות') ||
-              n.includes('backlog')
-            );
-          }) || projCols[0];
-      }
+    if (projCols.length === 0) return undefined;
+    if (targetStageId === 6) {
+      return (
+        projCols.find((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('בוטל') || n.includes('cancel');
+        }) || projCols[projCols.length - 1]
+      );
+    }
+    if (targetStageId === 5) {
+      return (
+        projCols.find((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('תקלה') || n.includes('bug') || n.includes('defect') || n.includes('שגיאה');
+        }) || (projCols.length >= 5 ? projCols[4] : projCols[projCols.length - 1])
+      );
+    }
+    if (targetStageId === 4) {
+      return (
+        projCols.find((c) => {
+          const n = c.name.toLowerCase();
+          return (
+            n.includes('הושלם') ||
+            n.includes('done') ||
+            n.includes('סיום') ||
+            n.includes('אושר') ||
+            n.includes('סגור') ||
+            n.includes('deployed')
+          );
+        }) || (projCols.length >= 4 ? projCols[3] : projCols[projCols.length - 1])
+      );
+    }
+    if (targetStageId === 3) {
+      return (
+        projCols.find((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes('שילוב') || n.includes('אינטגרציה') || n.includes('integration');
+        }) || (projCols.length >= 3 ? projCols[2] : projCols[0])
+      );
+    }
+    if (targetStageId === 2) {
+      return (
+        projCols.find((c) => {
+          const n = c.name.toLowerCase();
+          return (
+            n.includes('קוואס') ||
+            n.includes('qa') ||
+            n.includes('בדיקה') ||
+            n.includes('review') ||
+            n.includes('בעבודה') ||
+            n.includes('progress')
+          );
+        }) || (projCols.length > 1 ? projCols[1] : projCols[0])
+      );
+    }
+    return (
+      projCols.find((c) => {
+        const n = c.name.toLowerCase();
+        return (
+          n.includes('לביצוע') ||
+          n.includes('todo') ||
+          n.includes('פתוח') ||
+          n.includes('רעיונות') ||
+          n.includes('backlog')
+        );
+      }) || projCols[0]
+    );
+  };
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    setDraggedTaskId(null);
+    if (!over) return;
+
+    const taskId = Number(active.id);
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+
+    const overData = over.data.current as { type?: string; task?: Task; colId?: number } | undefined;
+    let targetStageId: number;
+    let overTaskId: number | undefined;
+
+    if (overData?.type === 'task' && overData.task) {
+      targetStageId = getMappedStageId(overData.task);
+      overTaskId = overData.task.id;
+    } else {
+      targetStageId = overData?.colId ?? Number(over.id);
     }
 
+    const projId = task.project_id || task.projectId;
+    const targetCol = resolveProjectColumnForStage(projId, targetStageId);
     const finalColId = targetCol ? targetCol.id : targetStageId;
-    onUpdateTask(taskId, { column_id: finalColId, columnId: finalColId });
+    if (onMoveTask) {
+      onMoveTask(taskId, finalColId, overTaskId);
+    } else {
+      onUpdateTask(taskId, { column_id: finalColId, columnId: finalColId });
+    }
   };
 
   // Lookups for open task details drawer & drag overlay
@@ -521,15 +566,20 @@ export function GlobalDashboardView({
 
             {/* Checklist Filter Menu */}
             <FilterChecklistMenu
-              tasks={tasks}
-              columns={columns}
+              tasks={tasks.map((t) => {
+                const stageId = getMappedStageId(t);
+                return { ...t, column_id: stageId, columnId: stageId };
+              })}
+              columns={globalStageColumns}
               users={users}
               tags={tags}
+              currentUserId={currentUserId}
               filterState={{
                 priorities: selectedPriorities,
                 assigneeIds: selectedAssigneeIds,
                 columnIds: selectedColumnIds,
                 versions: selectedVersions,
+                tagIds: selectedTagIds,
                 mineOnly,
                 overdueOnly,
                 hasSubtasksOnly,
@@ -538,7 +588,8 @@ export function GlobalDashboardView({
               onToggleAssignee={toggleAssignee}
               onToggleColumn={toggleColumn}
               onToggleVersion={toggleVersion}
-              onToggleMineOnly={() => setMineOnly((prev) => !prev)}
+              onToggleTag={toggleTag}
+              onToggleMineOnly={toggleMineOnly}
               onToggleOverdueOnly={() => setOverdueOnly((prev) => !prev)}
               onToggleHasSubtasksOnly={() => setHasSubtasksOnly((prev) => !prev)}
               onClearAll={clearAllFilters}
@@ -625,7 +676,7 @@ export function GlobalDashboardView({
               })}
 
               {selectedColumnIds.map((cid) => {
-                const col = columns.find((c) => c.id === cid);
+                const col = globalStageColumns.find((c) => c.id === cid) || columns.find((c) => c.id === cid);
                 return (
                   <button
                     key={cid}
@@ -655,11 +706,28 @@ export function GlobalDashboardView({
                 </button>
               ))}
 
+              {selectedTagIds.map((tid) => {
+                const tg = tags.find((t) => t.id === tid);
+                return (
+                  <button
+                    key={tid}
+                    type="button"
+                    className="active-pill"
+                    onClick={() => toggleTag(tid)}
+                    title="הסר מסנן תגית"
+                  >
+                    <span className="status-dot" style={{ backgroundColor: tg?.color || '#888' }} />
+                    <span>{tg?.name || `תגית ${tid}`}</span>
+                    <X size={12} className="pill-x-icon" />
+                  </button>
+                );
+              })}
+
               {mineOnly && (
                 <button
                   type="button"
                   className="active-pill"
-                  onClick={() => setMineOnly(false)}
+                  onClick={toggleMineOnly}
                   title="הסר מסנן משימות שלי"
                 >
                   <UserIcon size={12} />
@@ -718,15 +786,18 @@ export function GlobalDashboardView({
         >
           <div className="kanban-board-canvas" style={{ marginTop: 12 }}>
             {globalStageColumns.map((col) => {
-              const colTasks = visibleTasks.filter((t) => getMappedStageId(t) === col.id);
+              const colTasks = visibleTasks
+                .filter((t) => getMappedStageId(t) === col.id)
+                .sort((a, b) => (a.sort_order ?? a.id) - (b.sort_order ?? b.id));
               return (
                 <KanbanColumn
                   key={col.id}
                   col={col}
                   count={colTasks.length}
                   onAdd={(title) => {
-                    const firstColId = columns[0]?.id || 1;
-                    onAddTask(firstColId, title);
+                    const defaultProjId = projects[0]?.id || 1;
+                    const resolvedCol = resolveProjectColumnForStage(defaultProjId, col.id);
+                    onAddTask(resolvedCol?.id || columns[0]?.id || 1, title);
                   }}
                 >
                   {colTasks.map((t) => {
@@ -770,6 +841,7 @@ export function GlobalDashboardView({
           users={users}
           tags={tags}
           project={dummyProject}
+          projects={projects}
           onOpenTask={(id) => setOpenTaskId(id)}
           onUpdateTask={onUpdateTask}
           onDeleteTask={onDeleteTask}

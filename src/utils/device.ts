@@ -3,7 +3,10 @@ declare const __DETECTED_OS_USERNAME__: string | undefined;
 export function detectLocalComputerUsername(): string {
   let hostOsUser = '';
   try {
-    if (typeof __DETECTED_OS_USERNAME__ !== 'undefined' && __DETECTED_OS_USERNAME__) {
+    const runtimeOsUser = (window as unknown as { __DETECTED_OS_USERNAME__?: string }).__DETECTED_OS_USERNAME__;
+    if (typeof runtimeOsUser === 'string' && runtimeOsUser.trim()) {
+      hostOsUser = runtimeOsUser.trim();
+    } else if (typeof __DETECTED_OS_USERNAME__ !== 'undefined' && __DETECTED_OS_USERNAME__) {
       hostOsUser = __DETECTED_OS_USERNAME__.trim();
     }
   } catch (e) {}

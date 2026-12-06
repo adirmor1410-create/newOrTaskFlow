@@ -5,6 +5,7 @@ const os = require('node:os');
 // @ts-ignore
 const { DatabaseSync } = require('node:sqlite');
 const { spawn, exec } = require('node:child_process');
+const { readSnapshot, saveSnapshot } = require('./db-adapter.cjs');
 
 const PORT = process.env.PORT || 5173;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -20,7 +21,7 @@ try {
 }
 
 // Database file path
-let rawPath = process.env.TASKBOARD_DATA_PATH || 'taskboard.db';
+let rawPath = process.env.TASKBOARD_DATA_PATH || 'data/taskboard.db';
 if (rawPath.endsWith('.json')) {
   rawPath = rawPath.replace(/\.json$/i, '.db');
 } else if (!rawPath.endsWith('.db') && !rawPath.endsWith('.sqlite')) {
@@ -48,237 +49,19 @@ function withSqlite(fn) {
   }
 }
 
-function initTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS kv_store (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY,
-      username TEXT,
-      display_name TEXT,
-      role TEXT,
-      computer_username TEXT,
-      is_active INTEGER,
-      data TEXT,
-      updated_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS teams (
-      id INTEGER PRIMARY KEY,
-      name TEXT,
-      color TEXT,
-      data TEXT,
-      updated_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS projects (
-      id INTEGER PRIMARY KEY,
-      team_id INTEGER,
-      name TEXT,
-      key TEXT,
-      data TEXT,
-      updated_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS columns (
-      id INTEGER PRIMARY KEY,
-      project_id INTEGER,
-      name TEXT,
-      sort_order INTEGER,
-      data TEXT,
-      updated_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS tasks (
-      id INTEGER PRIMARY KEY,
-      project_id INTEGER,
-      column_id INTEGER,
-      title TEXT,
-      status TEXT,
-      priority TEXT,
-      assignee_id INTEGER,
-      data TEXT,
-      updated_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS versions (
-      id INTEGER PRIMARY KEY,
-      name TEXT,
-      status TEXT,
-      data TEXT,
-      updated_at TEXT
-    );
-  `);
-}
-
-function saveSnapshot(db, payload) {
-  initTables(db);
-  const now = new Date().toISOString();
-  const kvStmt = db.prepare('INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)');
-
-  db.exec('BEGIN IMMEDIATE TRANSACTION;');
-  try {
-    if (Array.isArray(payload.users)) {
-      kvStmt.run('users', JSON.stringify(payload.users), now);
-      db.exec('DELETE FROM users;');
-      const userStmt = db.prepare(`
-        INSERT OR REPLACE INTO users (id, username, display_name, role, computer_username, is_active, data, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const u of payload.users) {
-        userStmt.run(
-          u.id,
-          u.username || u.name || '',
-          u.name || u.display_name || '',
-          u.role || 'USER',
-          u.computer_username || u.computerUsername || '',
-          u.is_active !== false ? 1 : 0,
-          JSON.stringify(u),
-          now
-        );
-      }
-    }
-
-    if (Array.isArray(payload.teams)) {
-      kvStmt.run('teams', JSON.stringify(payload.teams), now);
-      db.exec('DELETE FROM teams;');
-      const teamStmt = db.prepare(`
-        INSERT OR REPLACE INTO teams (id, name, color, data, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      for (const t of payload.teams) {
-        teamStmt.run(t.id, t.name || '', t.color || '', JSON.stringify(t), now);
-      }
-    }
-
-    if (Array.isArray(payload.projects)) {
-      kvStmt.run('projects', JSON.stringify(payload.projects), now);
-      db.exec('DELETE FROM projects;');
-      const projStmt = db.prepare(`
-        INSERT OR REPLACE INTO projects (id, team_id, name, key, data, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      for (const p of payload.projects) {
-        projStmt.run(p.id, p.team_id || p.teamId || 1, p.name || '', p.key || '', JSON.stringify(p), now);
-      }
-    }
-
-    if (Array.isArray(payload.columns)) {
-      kvStmt.run('columns', JSON.stringify(payload.columns), now);
-      db.exec('DELETE FROM columns;');
-      const colStmt = db.prepare(`
-        INSERT OR REPLACE INTO columns (id, project_id, name, sort_order, data, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      for (const c of payload.columns) {
-        colStmt.run(c.id, c.project_id || c.projectId || 1, c.name || '', c.sort_order || 0, JSON.stringify(c), now);
-      }
-    }
-
-    if (Array.isArray(payload.tasks)) {
-      kvStmt.run('tasks', JSON.stringify(payload.tasks), now);
-      db.exec('DELETE FROM tasks;');
-      const taskStmt = db.prepare(`
-        INSERT OR REPLACE INTO tasks (id, project_id, column_id, title, status, priority, assignee_id, data, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const tk of payload.tasks) {
-        taskStmt.run(
-          tk.id,
-          tk.project_id || tk.projectId || 1,
-          tk.column_id || tk.columnId || 1,
-          tk.title || '',
-          tk.status || '',
-          tk.priority || 'MEDIUM',
-          tk.assignee_id || tk.assigneeId || null,
-          JSON.stringify(tk),
-          now
-        );
-      }
-    }
-
-    if (Array.isArray(payload.versions)) {
-      kvStmt.run('versions', JSON.stringify(payload.versions), now);
-      db.exec('DELETE FROM versions;');
-      const verStmt = db.prepare(`
-        INSERT OR REPLACE INTO versions (id, name, status, data, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      for (const v of payload.versions) {
-        verStmt.run(v.id, v.name || '', v.status || 'UNRELEASED', JSON.stringify(v), now);
-      }
-    }
-
-    kvStmt.run('updatedAt', JSON.stringify(now), now);
-    db.exec('COMMIT;');
-  } catch (err) {
-    try { db.exec('ROLLBACK;'); } catch (e) {}
-    throw err;
-  }
-}
-
-function readSnapshot(db) {
-  initTables(db);
-  const rows = db.prepare('SELECT key, value FROM kv_store').all();
-  if (!rows || rows.length === 0) return null;
-  const result = {};
-  for (const r of rows) {
-    try {
-      result[r.key] = JSON.parse(r.value);
-    } catch (e) {
-      result[r.key] = r.value;
-    }
-  }
-  return result;
-}
-
-// Check auto-migration from legacy DB or JSON on startup
+// Seed from taskboard-data.json only if DB file does not exist or is empty
 try {
-  const legacyJsonPath = path.resolve(ROOT_DIR, 'taskboard-data.json');
-  const legacyDbCandidate = path.resolve(ROOT_DIR, 'kanban.db');
-  let needsLegacyDbMigration = false;
-  let legacySource = '';
-
-  if (fs.existsSync(dbFile) && fs.statSync(dbFile).size > 0) {
-    withSqlite((db) => {
-      const tableRows = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
-      const names = new Set(tableRows.map((r) => r.name));
-      let hasKvRows = false;
-      if (names.has('kv_store')) {
-        try {
-          const countRow = db.prepare('SELECT count(*) as cnt FROM kv_store').get();
-          hasKvRows = countRow && countRow.cnt > 0;
-        } catch (e) {}
-      }
-      const isLegacy = names.has('workflow_columns') || (names.has('tasks') && db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'jira_name'));
-      if (!hasKvRows && isLegacy) {
-        needsLegacyDbMigration = true;
-      }
-    });
-
-    if (needsLegacyDbMigration) {
-      const tempOld = path.resolve(ROOT_DIR, `temp-legacy-${Date.now()}.db`);
-      fs.copyFileSync(dbFile, tempOld);
-      legacySource = tempOld;
-    }
-  } else if (fs.existsSync(legacyDbCandidate)) {
-    needsLegacyDbMigration = true;
-    legacySource = legacyDbCandidate;
-  }
-
-  if (needsLegacyDbMigration && legacySource) {
-    console.log(`[TaskBoard] Auto-detected legacy DB at ${legacySource}. Running migration...`);
-    const { runMigration } = require('./import-legacy-db.cjs');
-    runMigration(legacySource, dbFile);
-    if (legacySource.includes('temp-legacy-')) {
-      try { fs.unlinkSync(legacySource); } catch (e) {}
-    }
-  } else if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
+  const legacyJsonPath = fs.existsSync(path.resolve(ROOT_DIR, 'data', 'taskboard-data.json'))
+    ? path.resolve(ROOT_DIR, 'data', 'taskboard-data.json')
+    : path.resolve(ROOT_DIR, 'taskboard-data.json');
+  if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
     const rawJson = fs.readFileSync(legacyJsonPath, 'utf-8');
     const parsed = JSON.parse(rawJson);
     withSqlite((db) => saveSnapshot(db, parsed));
-    console.log(`[TaskBoard] Migrated data from ${legacyJsonPath} to ${dbFile}`);
+    console.log(`[TaskBoard] Seeded DB from ${legacyJsonPath} to ${dbFile}`);
   }
 } catch (e) {
-  console.warn('[TaskBoard] Migration check notice:', e);
+  console.warn('[TaskBoard] Initial seed notice:', e);
 }
 
 // MIME types dictionary
@@ -356,9 +139,9 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       try {
         const payload = JSON.parse(body);
-        withSqlite((db) => saveSnapshot(db, payload));
+        const updatedAt = withSqlite((db) => saveSnapshot(db, payload));
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile }));
+        res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile, updatedAt }));
       } catch (err) {
         console.error('[TaskBoard SQLite] Error writing to database:', err);
         res.statusCode = 500;
@@ -399,7 +182,24 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  let filePath = path.join(DIST_DIR, urlPath === '/' ? 'index.html' : urlPath);
+  let decodedPath = urlPath;
+  try {
+    decodedPath = decodeURIComponent(urlPath);
+  } catch (e) {
+    res.statusCode = 400;
+    res.end('Bad Request');
+    return;
+  }
+
+  const relativeUrl = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^[/\\]+/, '');
+  let filePath = path.resolve(DIST_DIR, relativeUrl);
+
+  // Prevent path traversal outside DIST_DIR
+  if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
+    res.statusCode = 403;
+    res.end('Forbidden');
+    return;
+  }
 
   // Check if static file exists
   let stat = null;

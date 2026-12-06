@@ -32,6 +32,7 @@ interface ListViewProps {
   currentUserId?: number;
   tags?: Tag[];
   project: Project;
+  projects?: Project[];
   onOpenTask: (id: number) => void;
   onUpdateTask: (id: number, patch: Partial<Task>) => void;
   onDeleteTask: (id: number) => void;
@@ -47,13 +48,16 @@ export function ListView({
   users,
   tags,
   project,
+  projects,
   onOpenTask,
   onUpdateTask,
   onDeleteTask,
   onAddTask,
   onAddColumn,
 }: ListViewProps) {
-  const doneColumnId = columns.find((c) => c.name.includes('הושלם'))?.id ?? 3;
+  const doneColumnId =
+    columns.find((c) => c.name.includes('הושלם') || c.name.toLowerCase().includes('done') || c.id % 100 === 4 || c.id === 4)?.id ??
+    -1;
   const todoColumnId = columns[0]?.id ?? 1;
 
   // Inline Title Editing state
@@ -69,6 +73,12 @@ export function ListView({
   const [newColumnId, setNewColumnId] = useState(columns[0]?.id || 1);
   const [newPriority, setNewPriority] = useState<Priority>('MEDIUM');
   const [newAssigneeId, setNewAssigneeId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (columns.length > 0 && !columns.some((c) => c.id === newColumnId)) {
+      setNewColumnId(columns[0].id);
+    }
+  }, [columns, newColumnId]);
 
   // New Column inline prompt state
   const [isAddingColumn, setIsAddingColumn] = useState(false);
@@ -96,7 +106,7 @@ export function ListView({
           comparison = a.title.localeCompare(b.title, 'he');
           break;
         case 'status':
-          comparison = a.columnId - b.columnId;
+          comparison = (a.column_id ?? a.columnId) - (b.column_id ?? b.columnId);
           break;
         case 'priority': {
           const weight: Record<Priority, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
@@ -104,14 +114,16 @@ export function ListView({
           break;
         }
         case 'assignee': {
-          const nameA = users.find((u) => u.id === a.assigneeId)?.name || '';
-          const nameB = users.find((u) => u.id === b.assigneeId)?.name || '';
+          const aId = a.assignee_id !== undefined ? a.assignee_id : a.assigneeId;
+          const bId = b.assignee_id !== undefined ? b.assignee_id : b.assigneeId;
+          const nameA = users.find((u) => u.id === aId)?.name || '';
+          const nameB = users.find((u) => u.id === bId)?.name || '';
           comparison = nameA.localeCompare(nameB, 'he');
           break;
         }
         case 'due': {
-          const dueA = a.dueDate || '9999';
-          const dueB = b.dueDate || '9999';
+          const dueA = a.due_date || a.dueDate || '9999';
+          const dueB = b.due_date || b.dueDate || '9999';
           comparison = dueA.localeCompare(dueB);
           break;
         }
@@ -276,9 +288,27 @@ export function ListView({
 
             {/* Existing Rows */}
             {sortedTasks.map((task) => {
-              const isDone = task.columnId === doneColumnId;
-              const assignee = users.find((u) => u.id === task.assigneeId);
-              const col = columns.find((c) => c.id === task.columnId) || columns[0];
+              const currentColId = task.column_id ?? task.columnId;
+              const currentAssigneeId = task.assignee_id !== undefined ? task.assignee_id : task.assigneeId;
+              const currentDueDate = task.due_date !== undefined ? task.due_date : task.dueDate;
+              const taskProj = projects?.find((p) => p.id === (task.project_id || task.projectId)) || project;
+              const taskCols = projects ? columns.filter((c) => (c.project_id || c.projectId) === (task.project_id || task.projectId)) : columns;
+              const effectiveCols = taskCols.length > 0 ? taskCols : columns;
+              const col = effectiveCols.find((c) => c.id === currentColId) || effectiveCols[0];
+              const isDone = Boolean(
+                task.completed_at ||
+                task.completedAt ||
+                currentColId === doneColumnId ||
+                col?.name.includes('הושלם') ||
+                col?.name.toLowerCase().includes('done') ||
+                currentColId % 100 === 4 ||
+                currentColId === 4
+              );
+              const taskDoneColId =
+                effectiveCols.find((c) => c.name.includes('הושלם') || c.name.toLowerCase().includes('done') || c.id % 100 === 4 || c.id === 4)?.id ??
+                doneColumnId;
+              const taskTodoColId = effectiveCols[0]?.id ?? todoColumnId;
+              const assignee = users.find((u) => u.id === currentAssigneeId);
               const subtasks = task.subtasks || [];
               const completedSubtasks = subtasks.filter((s) => s.done).length;
               const isEditingThisTitle = editingTaskId === task.id;
@@ -292,7 +322,8 @@ export function ListView({
                       className={`row-check-btn ${isDone ? 'checked' : ''}`}
                       onClick={() =>
                         onUpdateTask(task.id, {
-                          columnId: isDone ? todoColumnId : doneColumnId,
+                          columnId: isDone ? taskTodoColId : taskDoneColId,
+                          column_id: isDone ? taskTodoColId : taskDoneColId,
                         })
                       }
                       title={isDone ? 'סמן כלא הושלם' : 'סמן כהושלם'}
@@ -309,7 +340,7 @@ export function ListView({
                         onClick={() => onOpenTask(task.id)}
                         title="לחץ לפתיחת המשימה"
                       >
-                        {project.key}-{task.id}
+                        {taskProj.key}-{task.id}
                       </span>
                       {(task.jira_key || task.jiraKey) && (
                         <span className="jira-key-badge sm" title={`Jira: ${task.jira_key || task.jiraKey}`}>
@@ -398,13 +429,14 @@ export function ListView({
                   <td className="col-status">
                     <select
                       className="status-inline-select editable-select"
-                      value={task.columnId}
-                      style={{ color: col.color }}
-                      onChange={(e) =>
-                        onUpdateTask(task.id, { columnId: Number(e.target.value) })
-                      }
+                      value={currentColId}
+                      style={{ color: col?.color }}
+                      onChange={(e) => {
+                        const nextColId = Number(e.target.value);
+                        onUpdateTask(task.id, { columnId: nextColId, column_id: nextColId });
+                      }}
                     >
-                      {columns.map((c) => (
+                      {effectiveCols.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>
@@ -435,12 +467,14 @@ export function ListView({
                       {assignee && <Avatar name={assignee.name} size={22} />}
                       <select
                         className="assignee-inline-select"
-                        value={task.assigneeId ?? ''}
-                        onChange={(e) =>
+                        value={currentAssigneeId ?? ''}
+                        onChange={(e) => {
+                          const nextAssignee = e.target.value ? Number(e.target.value) : null;
                           onUpdateTask(task.id, {
-                            assigneeId: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
+                            assigneeId: nextAssignee,
+                            assignee_id: nextAssignee,
+                          });
+                        }}
                       >
                         <option value="">{he.drawer.unassigned}</option>
                         {users.map((u) => (
@@ -458,17 +492,24 @@ export function ListView({
                       <input
                         type="date"
                         className="table-date-input"
-                        value={task.dueDate ?? ''}
-                        onChange={(e) =>
-                          onUpdateTask(task.id, { dueDate: e.target.value || null })
-                        }
-                        title={task.dueDate ? `יעד: ${task.dueDate}` : he.list.noDueDate}
+                        min={task.start_date || task.startDate || undefined}
+                        value={currentDueDate ?? ''}
+                        onChange={(e) => {
+                          const nextDue = e.target.value || null;
+                          const startD = task.start_date || task.startDate;
+                          if (nextDue && startD && nextDue < startD) {
+                            alert('תאריך היעד אינו יכול להיות מוקדם מתאריך ההתחלה');
+                            return;
+                          }
+                          onUpdateTask(task.id, { dueDate: nextDue, due_date: nextDue });
+                        }}
+                        title={currentDueDate ? `יעד: ${currentDueDate}` : he.list.noDueDate}
                       />
-                      {task.dueDate && (
+                      {currentDueDate && (
                         <button
                           type="button"
                           className="btn-clear-date"
-                          onClick={() => onUpdateTask(task.id, { dueDate: null })}
+                          onClick={() => onUpdateTask(task.id, { dueDate: null, due_date: null })}
                           title="נקה תאריך"
                         >
                           <X size={11} />

@@ -13,7 +13,10 @@ interface ColumnProps {
 }
 
 export function Column({ col, count, onAdd, onEdit, children }: ColumnProps) {
-  const { setNodeRef, isOver } = useDroppable({ id: col.id });
+  const { setNodeRef, isOver } = useDroppable({
+    id: col.id,
+    data: { type: 'column', colId: col.id },
+  });
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -84,14 +87,7 @@ export function Column({ col, count, onAdd, onEdit, children }: ColumnProps) {
               <span className="empty-dot" style={{ backgroundColor: col.color }} />
             </div>
             <p className="empty-title">{he.column.emptyColumn}</p>
-            <button
-              type="button"
-              className="empty-action-btn"
-              onClick={() => setAdding(true)}
-            >
-              <Plus size={14} />
-              <span>{he.column.addTask}</span>
-            </button>
+            <span className="meta" style={{ fontSize: 12 }}>{he.column.emptyAction}</span>
           </div>
         )}
       </div>

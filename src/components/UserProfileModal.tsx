@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Laptop,
   Lock,
@@ -14,6 +14,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import type { User } from '../api/mock';
+import { isConfiguredAdmin } from '../api/storage';
 import { Avatar } from './ui';
 
 export interface UserProfileModalProps {
@@ -35,13 +36,28 @@ export function UserProfileModal({
 }: UserProfileModalProps) {
   const [showAdminTestingChips, setShowAdminTestingChips] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const isAdmin = currentUser.role === 'ADMIN';
+  const isEnvAdmin =
+    isConfiguredAdmin(currentUser.computer_username) ||
+    isConfiguredAdmin(currentUser.computerUsername) ||
+    isConfiguredAdmin(currentUser.computer_name) ||
+    isConfiguredAdmin(currentUser.computerName) ||
+    isConfiguredAdmin(currentUser.username);
   const osUser = currentUser.computer_username || currentUser.computerUsername || currentUser.computer_name || currentUser.username || 'משתמש מקומי';
 
   return (
-    <div className="modal-backdrop user-profile-modal-backdrop" role="dialog" aria-modal="true">
+    <div className="modal-backdrop user-profile-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="כרטיס משתמש">
       <div className="modal-container user-profile-modal-container" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <header className="modal-header">
@@ -59,6 +75,7 @@ export function UserProfileModal({
             className="icon-btn"
             onClick={onClose}
             title="סגור"
+            aria-label="סגור חלון"
           >
             <X size={18} />
           </button>
@@ -141,8 +158,8 @@ export function UserProfileModal({
             </div>
           )}
 
-          {/* System Admin Testing Tool (Only visible to Admin) */}
-          {isAdmin && allUsers.length > 0 && onSwitchUser && (
+          {/* System Admin Testing Tool (Only visible to .env-configured Admin) */}
+          {isAdmin && isEnvAdmin && allUsers.length > 0 && onSwitchUser && (
             <div className="admin-testing-wrapper">
               <button
                 type="button"

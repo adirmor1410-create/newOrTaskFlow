@@ -137,7 +137,7 @@ export function NewTaskModal({
 
       // Default Jira Key suggestion based on project key
       const projKey = foundProj?.key || 'PROJ';
-      setJiraKey(`${projKey}-${Math.floor(100 + Math.random() * 900)}`);
+      setJiraKey(getNextJiraKey(projKey, tasks));
       setTargetVersion('v2.1.0');
 
       setTitle('');
@@ -196,8 +196,10 @@ export function NewTaskModal({
   const availableColumns = columns.filter((c) => (c.project_id || c.projectId) === selectedProjectId);
   const finalColumns = availableColumns.length > 0 ? availableColumns : columns;
 
+  const isDateRangeInvalid = Boolean(startDate && dueDate && dueDate < startDate);
+
   const handleCreate = () => {
-    if (!title.trim() || projects.length === 0) return;
+    if (!title.trim() || projects.length === 0 || isDateRangeInvalid) return;
 
     onSubmit({
       projectId: selectedProjectId,
@@ -553,11 +555,29 @@ export function NewTaskModal({
               <input
                 type="date"
                 className="field"
+                max={dueDate || undefined}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
               />
             </div>
           </div>
+
+          {isDateRangeInvalid && (
+            <div
+              role="alert"
+              style={{
+                padding: '8px 12px',
+                borderRadius: 8,
+                background: 'var(--danger-soft, rgba(239, 68, 68, 0.12))',
+                border: '1px solid var(--danger-border, rgba(239, 68, 68, 0.3))',
+                color: 'var(--danger, #EF4444)',
+                fontSize: '0.82rem',
+                fontWeight: 500,
+              }}
+            >
+              תאריך היעד אינו יכול להיות מוקדם מתאריך ההתחלה.
+            </div>
+          )}
 
           {/* Description */}
           <div className="form-group">
@@ -584,7 +604,7 @@ export function NewTaskModal({
             <button
               type="button"
               className="btn primary"
-              disabled={!title.trim() || projects.length === 0}
+              disabled={!title.trim() || projects.length === 0 || isDateRangeInvalid}
               onClick={handleCreate}
             >
               <Sparkles size={15} />

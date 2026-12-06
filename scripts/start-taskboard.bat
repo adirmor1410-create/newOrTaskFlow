@@ -1,8 +1,8 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0.."
 
-if exist "%~dp0node-runtime\node.exe" (
-    set "PATH=%~dp0node-runtime;%PATH%"
+if exist "%~dp0..\node-runtime\node.exe" (
+    set "PATH=%~dp0..\node-runtime;%PATH%"
 ) else if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" (
     set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
 )

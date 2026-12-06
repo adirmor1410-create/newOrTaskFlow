@@ -104,6 +104,15 @@ export function ProjectModal({
     }
   }, [isOpen, projectToEdit, defaultTeamId, teams]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -162,7 +171,7 @@ export function ProjectModal({
               </p>
             </div>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="סגור חלון">
             <X size={18} />
           </button>
         </header>
@@ -234,6 +243,7 @@ export function ProjectModal({
                   <button
                     key={c}
                     type="button"
+                    aria-label={`בחר צבע ${c}`}
                     className={`color-pick-circle ${color === c ? 'active' : ''}`}
                     style={{ backgroundColor: c }}
                     onClick={() => setColor(c)}

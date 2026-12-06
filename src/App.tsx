@@ -52,11 +52,55 @@ import {
   isConfiguredAdmin,
   resetApplicationData,
   markDiskHydrated,
+  isDiskHydrated,
+  hasPendingDiskSync,
+  getLastConfirmedDiskTimestamp,
+  setLastConfirmedDiskTimestamp,
+  syncAllToDisk,
 } from './api/storage';
 import { Milestone } from 'lucide-react';
 
 type NavMode = 'global' | 'team' | 'project' | 'admin';
 type ProjectViewMode = 'board' | 'list' | 'analytics' | 'gantt';
+
+function normalizeTask(t: Task): Task {
+  const assignee = t.assignee_id !== undefined ? t.assignee_id : t.assigneeId ?? null;
+  const column = t.column_id ?? t.columnId ?? 1;
+  const project = t.project_id ?? t.projectId ?? 1;
+  const team = t.team_id ?? t.teamId ?? 1;
+  const due = t.due_date !== undefined ? t.due_date : t.dueDate ?? null;
+  const start = t.start_date !== undefined ? t.start_date : t.startDate ?? null;
+  const completed = t.completed_at !== undefined ? t.completed_at : t.completedAt ?? null;
+  const targetVer = t.target_version ?? t.targetVersion ?? '';
+  const minions = t.minion_ids ?? t.minionIds ?? [];
+  const tags = t.tag_ids ?? t.tagIds ?? [];
+  const jira = t.jira_key ?? t.jiraKey ?? '';
+  return {
+    ...t,
+    assignee_id: assignee,
+    assigneeId: assignee,
+    column_id: column,
+    columnId: column,
+    project_id: project,
+    projectId: project,
+    team_id: team,
+    teamId: team,
+    due_date: due,
+    dueDate: due,
+    start_date: start,
+    startDate: start,
+    completed_at: completed,
+    completedAt: completed,
+    target_version: targetVer,
+    targetVersion: targetVer,
+    minion_ids: minions,
+    minionIds: minions,
+    tag_ids: tags,
+    tagIds: tags,
+    jira_key: jira,
+    jiraKey: jira,
+  };
+}
 
 export default function App() {
   const { mode, resolved, setMode } = useColorMode();
@@ -80,42 +124,70 @@ export default function App() {
   );
 
   const [tasks, setTasks] = useState<Task[]>(() =>
-    loadFromLocalStorage<Task[]>(STORAGE_KEYS.TASKS, initialTasks)
+    loadFromLocalStorage<Task[]>(STORAGE_KEYS.TASKS, initialTasks).map(normalizeTask)
   );
 
   const [versions, setVersions] = useState<ProjectVersion[]>(() =>
     loadFromLocalStorage<ProjectVersion[]>(STORAGE_KEYS.VERSIONS, initialVersions)
   );
 
-  // Persistent Auto-Save Effects
+  const isApplyingRemoteSyncRef = useRef(false);
+  const hasMountedRef = useRef(false);
+
+  // Persistent Auto-Save Effects (skip initial mount & remote sync hydration to prevent ping-pong writes)
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.USERS, users);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.USERS, users, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [users]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.TEAMS, teams);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.TEAMS, teams, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [teams]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.PROJECTS, projects);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.PROJECTS, projects, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [projects]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.COLUMNS, columns);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.COLUMNS, columns, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [columns]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.TASKS, tasks);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.TASKS, tasks, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [tasks]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.VERSIONS, versions);
+    if (!hasMountedRef.current) return;
+    saveToLocalStorage(STORAGE_KEYS.VERSIONS, versions, {
+      skipDiskSync: isApplyingRemoteSyncRef.current || !isDiskHydrated(),
+    });
   }, [versions]);
+
+  useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
 
   // Multi-user Live Sync (Checks SQLite storage on server, polls every 5s and on window focus)
   const lastDiskSyncTimestampRef = useRef<string>('');
 
   const syncLatestFromDisk = useCallback(() => {
+    // Do not overwrite local unsaved edits while a local sync is queued/in-flight
+    if (hasPendingDiskSync()) return;
+
     fetch('/api/storage')
       .then((res) => (res.ok ? res.json() : null))
       .then((diskData) => {
@@ -123,35 +195,58 @@ export default function App() {
           markDiskHydrated();
           return;
         }
+        // Re-check after async fetch in case user edited while request was in-flight
+        if (hasPendingDiskSync()) {
+          markDiskHydrated();
+          return;
+        }
 
-        if (diskData.updatedAt && diskData.updatedAt === lastDiskSyncTimestampRef.current) {
+        const confirmedTs = getLastConfirmedDiskTimestamp();
+        if (
+          diskData.updatedAt &&
+          (diskData.updatedAt === lastDiskSyncTimestampRef.current ||
+            diskData.updatedAt === confirmedTs)
+        ) {
+          lastDiskSyncTimestampRef.current = diskData.updatedAt;
           markDiskHydrated();
           return;
         }
         if (diskData.updatedAt) {
           lastDiskSyncTimestampRef.current = diskData.updatedAt;
+          setLastConfirmedDiskTimestamp(diskData.updatedAt);
         }
 
+        isApplyingRemoteSyncRef.current = true;
         if (Array.isArray(diskData.users)) {
           const enforced = enforceAdminPrivileges(diskData.users);
           setUsers(enforced);
+          saveToLocalStorage(STORAGE_KEYS.USERS, enforced, { skipDiskSync: true });
         }
         if (Array.isArray(diskData.tasks)) {
-          setTasks(diskData.tasks);
+          const normalized = diskData.tasks.map(normalizeTask);
+          setTasks(normalized);
+          saveToLocalStorage(STORAGE_KEYS.TASKS, normalized, { skipDiskSync: true });
         }
         if (Array.isArray(diskData.projects)) {
           setProjects(diskData.projects);
+          saveToLocalStorage(STORAGE_KEYS.PROJECTS, diskData.projects, { skipDiskSync: true });
         }
         if (Array.isArray(diskData.teams)) {
           setTeams(diskData.teams);
+          saveToLocalStorage(STORAGE_KEYS.TEAMS, diskData.teams, { skipDiskSync: true });
         }
         if (Array.isArray(diskData.columns)) {
           setColumns(diskData.columns);
+          saveToLocalStorage(STORAGE_KEYS.COLUMNS, diskData.columns, { skipDiskSync: true });
         }
         if (Array.isArray(diskData.versions)) {
           setVersions(diskData.versions);
+          saveToLocalStorage(STORAGE_KEYS.VERSIONS, diskData.versions, { skipDiskSync: true });
         }
         markDiskHydrated();
+        queueMicrotask(() => {
+          isApplyingRemoteSyncRef.current = false;
+        });
       })
       .catch(() => {
         markDiskHydrated();
@@ -191,19 +286,19 @@ export default function App() {
   );
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.ACTIVE_NAV, activeNav);
+    saveToLocalStorage(STORAGE_KEYS.ACTIVE_NAV, activeNav, { skipDiskSync: true });
   }, [activeNav]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.SELECTED_TEAM_ID, selectedTeamId);
+    saveToLocalStorage(STORAGE_KEYS.SELECTED_TEAM_ID, selectedTeamId, { skipDiskSync: true });
   }, [selectedTeamId]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.SELECTED_PROJECT_ID, selectedProjectId);
+    saveToLocalStorage(STORAGE_KEYS.SELECTED_PROJECT_ID, selectedProjectId, { skipDiskSync: true });
   }, [selectedProjectId]);
 
   useEffect(() => {
-    saveToLocalStorage(STORAGE_KEYS.ACTIVE_PROJECT_VIEW, activeProjectView);
+    saveToLocalStorage(STORAGE_KEYS.ACTIVE_PROJECT_VIEW, activeProjectView, { skipDiskSync: true });
   }, [activeProjectView]);
 
   // Ensure selected team and project exist in current state
@@ -247,13 +342,20 @@ export default function App() {
     return initialUsers[0]?.id || 7;
   });
 
-  // Ensure current user is valid and points to active admin/user
+  // Ensure current user is valid; match by OS user or fall back to non-admin user
   useEffect(() => {
     if (users.length > 0 && !users.some((u) => u.id === currentUserId)) {
-      const adminUser = users.find((u) => isConfiguredAdmin(u.computer_username || u.username)) || users[0];
-      if (adminUser) {
-        setCurrentUserId(adminUser.id);
-        localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, String(adminUser.id));
+      const osUser = detectLocalComputerUsername().trim().toLowerCase();
+      const matched = users.find((u) => {
+        const comp = (u.computer_username || u.computerUsername || u.computer_name || u.username || '')
+          .trim()
+          .toLowerCase();
+        return comp === osUser;
+      });
+      const fallbackUser = matched || users.find((u) => u.role !== 'ADMIN') || users[0];
+      if (fallbackUser) {
+        setCurrentUserId(fallbackUser.id);
+        localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, String(fallbackUser.id));
       }
     }
   }, [users, currentUserId]);
@@ -276,6 +378,7 @@ export default function App() {
   });
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [previewUserId, setPreviewUserId] = useState<number | null>(null);
 
   // Modals State
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
@@ -290,8 +393,19 @@ export default function App() {
   // Current entity lookups
   const currentProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
   const currentTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
-  const currentUser = users.find((u) => u.id === currentUserId) || users[0];
-  const hostAdminUser = users.find((u) => isConfiguredAdmin(u.computer_username || u.username)) || users.find((u) => u.role === 'ADMIN') || users[0];
+  const loggedInUser = users.find((u) => u.id === currentUserId) || users[0];
+  const isEnvAdmin = Boolean(
+    loggedInUser &&
+      (isConfiguredAdmin(loggedInUser.computer_username) ||
+        isConfiguredAdmin(loggedInUser.computerUsername) ||
+        isConfiguredAdmin(loggedInUser.computer_name) ||
+        isConfiguredAdmin(loggedInUser.computerName) ||
+        isConfiguredAdmin(loggedInUser.username))
+  );
+  const currentUser =
+    (isEnvAdmin && previewUserId !== null ? users.find((u) => u.id === previewUserId) : null) ||
+    loggedInUser;
+  const effectiveUserId = currentUser?.id ?? currentUserId;
 
   // Protect Admin route: strictly redirect non-admin users away from admin panel
   useEffect(() => {
@@ -330,14 +444,9 @@ export default function App() {
   // -------------------------------------------------------------
   // Admin & User Management Actions
   // -------------------------------------------------------------
-  const handleSelectUser = (user: User) => {
-    setCurrentUserId(user.id);
-    const osUser = user.computer_username || user.computerUsername || user.computer_name || user.username || '';
-    try {
-      localStorage.setItem('jira_current_user_id', String(user.id));
-      localStorage.setItem('jira_local_computer_username', osUser);
-    } catch (e) {}
-    setIsLoginModalOpen(false);
+  const handlePreviewUser = (user: User) => {
+    if (!isEnvAdmin) return;
+    setPreviewUserId(user.id === loggedInUser?.id ? null : user.id);
   };
 
   const handleRegisterUser = (regData: {
@@ -359,7 +468,7 @@ export default function App() {
     const roleLabels: Record<UserRole, string> = {
       ADMIN: 'מנהל מערכת',
       TEAM_LEAD: 'ראש צוות',
-      USER: 'משתמש',
+      USER: 'חבר צוות',
     };
 
     const newUser: User = {
@@ -404,7 +513,7 @@ export default function App() {
           const roleLabels: Record<UserRole, string> = {
             ADMIN: 'מנהל מערכת',
             TEAM_LEAD: 'ראש צוות',
-            USER: 'משתמש',
+            USER: 'חבר צוות',
           };
           const updatedRole = data.role || u.role;
           const updatedComp = data.computer_username || data.computer_name || u.computer_username || u.computerUsername || u.computer_name || u.username;
@@ -433,7 +542,7 @@ export default function App() {
           const roleLabels: Record<UserRole, string> = {
             ADMIN: 'מנהל מערכת',
             TEAM_LEAD: 'ראש צוות',
-            USER: 'משתמש',
+            USER: 'חבר צוות',
           };
           return { ...u, role, roleLabel: roleLabels[role], version: (u.version || 1) + 1 };
         }
@@ -454,7 +563,7 @@ export default function App() {
     const roleLabels: Record<UserRole, string> = {
       ADMIN: 'מנהל מערכת',
       TEAM_LEAD: 'ראש צוות',
-      USER: 'משתמש',
+      USER: 'חבר צוות',
     };
     const compName = (userData.computer_username || userData.computer_name || userData.username).trim();
     const newUser: User = {
@@ -526,14 +635,24 @@ export default function App() {
     );
   };
 
-  const handleResetData = () => {
+  const handleResetData = async () => {
     resetApplicationData();
-    setUsers(initialUsers);
-    setTasks(initialTasks);
+    const defaultUsers = enforceAdminPrivileges(initialUsers);
+    const defaultTasks = initialTasks.map(normalizeTask);
+    setUsers(defaultUsers);
+    setTasks(defaultTasks);
     setProjects(initialProjects);
     setTeams(initialTeams);
     setColumns(initialColumns);
     setVersions(initialVersions);
+    await syncAllToDisk({
+      users: defaultUsers,
+      tasks: defaultTasks,
+      projects: initialProjects,
+      teams: initialTeams,
+      columns: initialColumns,
+      versions: initialVersions,
+    });
     window.location.reload();
   };
 
@@ -571,11 +690,29 @@ export default function App() {
   };
 
   const handleDeleteTeam = (teamId: number) => {
-    setTeams((prev) => prev.filter((t) => t.id !== teamId));
+    const remainingTeams = teams.filter((t) => t.id !== teamId);
+    const fallbackTeamId = remainingTeams[0]?.id ?? 0;
+    setTeams(remainingTeams);
+    // Reassign projects of deleted team so they are not orphaned from the sidebar
+    if (fallbackTeamId > 0) {
+      setProjects((prev) =>
+        prev.map((p) =>
+          (p.team_id || p.teamId) === teamId
+            ? { ...p, team_id: fallbackTeamId, teamId: fallbackTeamId }
+            : p
+        )
+      );
+      setTasks((prev) =>
+        prev.map((t) =>
+          (t.team_id || t.teamId) === teamId
+            ? { ...t, team_id: fallbackTeamId, teamId: fallbackTeamId }
+            : t
+        )
+      );
+    }
     if (selectedTeamId === teamId) {
-      const remaining = teams.filter((t) => t.id !== teamId);
-      if (remaining.length > 0) {
-        setSelectedTeamId(remaining[0].id);
+      if (remainingTeams.length > 0) {
+        setSelectedTeamId(remainingTeams[0].id);
       } else {
         setActiveNav('global');
       }
@@ -701,111 +838,188 @@ export default function App() {
   };
 
   const handleDeleteColumn = (columnId: number) => {
-    setColumns((prev) => prev.filter((c) => c.id !== columnId));
+    const targetCol = columns.find((c) => c.id === columnId);
+    const projId = targetCol ? (targetCol.project_id || targetCol.projectId) : null;
+    const remainingCols = columns.filter((c) => c.id !== columnId);
+    const fallbackCol = projId
+      ? remainingCols
+          .filter((c) => (c.project_id || c.projectId) === projId)
+          .sort((a, b) => a.sort_order - b.sort_order)[0]
+      : undefined;
+
+    setColumns(remainingCols);
+    if (fallbackCol) {
+      setTasks((prev) =>
+        prev.map((t) =>
+          (t.column_id || t.columnId) === columnId
+            ? { ...t, column_id: fallbackCol.id, columnId: fallbackCol.id, status: fallbackCol.name }
+            : t
+        )
+      );
+    }
   };
 
   // -------------------------------------------------------------
   // Tasks CRUD
   // -------------------------------------------------------------
+  const applyTaskUpdate = (t: Task, patch: Partial<Task>): Task => {
+    // Strip manual edits to creation date and actual completion date (these are strictly automatic)
+    const {
+      created_at: _cAt,
+      createdAt: _cAt2,
+      completed_at: _compAt,
+      completedAt: _compAt2,
+      ...cleanPatch
+    } = patch as any;
+
+    let completedPatch: Partial<Task> = {};
+    const targetColId = patch.column_id !== undefined ? patch.column_id : patch.columnId;
+    const currentColId = t.column_id || t.columnId || 1;
+
+    const targetCol = targetColId !== undefined ? columns.find((c) => c.id === targetColId) : undefined;
+    const isTargetDoneCol =
+      targetCol?.name.includes('הושלם') ||
+      targetCol?.name.toLowerCase().includes('done') ||
+      (targetColId !== undefined && (targetColId % 100 === 4 || targetColId === 4));
+
+    if (targetColId !== undefined) {
+      if (isTargetDoneCol && !t.completed_at) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        completedPatch = { completed_at: todayStr, completedAt: todayStr };
+      } else if (!isTargetDoneCol && targetColId !== currentColId) {
+        // When leaving "הושלם", clear actual completion date automatically
+        completedPatch = { completed_at: null, completedAt: null };
+      }
+    }
+
+    // Subtask environment transition logic:
+    let subtasksPatch: Partial<Task> = {};
+    if (targetColId !== undefined && targetColId !== currentColId && !patch.subtasks && t.subtasks && t.subtasks.length > 0) {
+      const updatedSubtasks: Subtask[] = t.subtasks.map((s) => {
+        const colMap: Record<number, boolean> = { ...(s.doneByColumn || {}) };
+        colMap[currentColId] = s.done;
+
+        const hasTargetState = Object.prototype.hasOwnProperty.call(colMap, targetColId);
+        const targetDone = hasTargetState ? !!colMap[targetColId] : s.done;
+
+        colMap[targetColId] = targetDone;
+
+        return {
+          ...s,
+          done: targetDone,
+          doneByColumn: colMap,
+        };
+      });
+
+      const fromCol = columns.find((c) => c.id === currentColId)?.name || `עמודה ${currentColId}`;
+      const toCol = targetCol?.name || `עמודה ${targetColId}`;
+      const nowIso = new Date().toISOString();
+      const transitionMsg = isTargetDoneCol
+        ? `הועברה ל-"${toCol}" (משימה הושלמה, תת-המשימות נשמרו ללא איפוס)`
+        : `הועברה מ-"${fromCol}" ל-"${toCol}"`;
+      const histItem = {
+        id: Date.now(),
+        text: transitionMsg,
+        created_at: nowIso,
+        user_id: currentUser?.id,
+        user_display_name: currentUser?.name,
+      };
+
+      subtasksPatch = {
+        subtasks: updatedSubtasks,
+        history: [...(t.history || []), histItem as any],
+      };
+    } else if (patch.subtasks) {
+      const activeColId = targetColId !== undefined ? targetColId : currentColId;
+      const syncedSubtasks: Subtask[] = patch.subtasks.map((s) => {
+        const colMap: Record<number, boolean> = { ...(s.doneByColumn || {}) };
+        colMap[activeColId] = s.done;
+        return {
+          ...s,
+          doneByColumn: colMap,
+        };
+      });
+      subtasksPatch = { subtasks: syncedSubtasks };
+    }
+
+    // Keep camelCase and snake_case task fields synchronized
+    const normalizedPatch: Record<string, any> = { ...cleanPatch };
+    const pairedFields: [string, string][] = [
+      ['assigneeId', 'assignee_id'],
+      ['columnId', 'column_id'],
+      ['dueDate', 'due_date'],
+      ['startDate', 'start_date'],
+      ['targetVersion', 'target_version'],
+      ['minionIds', 'minion_ids'],
+      ['tagIds', 'tag_ids'],
+      ['jiraKey', 'jira_key'],
+    ];
+    for (const [camel, snake] of pairedFields) {
+      if (normalizedPatch[camel] !== undefined && normalizedPatch[snake] === undefined) {
+        normalizedPatch[snake] = normalizedPatch[camel];
+      } else if (normalizedPatch[snake] !== undefined && normalizedPatch[camel] === undefined) {
+        normalizedPatch[camel] = normalizedPatch[snake];
+      }
+    }
+
+    // Keep status name synced when moving between columns
+    if (targetColId !== undefined && targetCol && !normalizedPatch.status) {
+      normalizedPatch.status = targetCol.name;
+    }
+
+    return { ...t, ...normalizedPatch, ...completedPatch, ...subtasksPatch, version: t.version + 1 };
+  };
+
   const handleUpdateTask = (id: number, patch: Partial<Task>) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== id) return t;
+    setTasks((prev) => prev.map((t) => (t.id === id ? applyTaskUpdate(t, patch) : t)));
+  };
 
-        // Strip manual edits to creation date and actual completion date (these are strictly automatic)
-        const {
-          created_at: _cAt,
-          createdAt: _cAt2,
-          completed_at: _compAt,
-          completedAt: _compAt2,
-          ...cleanPatch
-        } = patch as any;
+  const handleMoveTask = (taskId: number, targetColumnId: number, overTaskId?: number) => {
+    if (overTaskId !== undefined && taskId === overTaskId) return;
+    setTasks((prev) => {
+      const movingTask = prev.find((t) => t.id === taskId);
+      if (!movingTask) return prev;
 
-        let completedPatch: Partial<Task> = {};
-        const targetColId = patch.column_id !== undefined ? patch.column_id : patch.columnId;
-        const currentColId = t.column_id || t.columnId || 1;
+      const currentColId = movingTask.column_id || movingTask.columnId;
+      const movingProjId = movingTask.project_id || movingTask.projectId;
 
-        const targetCol = targetColId !== undefined ? columns.find((c) => c.id === targetColId) : undefined;
-        const isTargetDoneCol =
-          targetCol?.name.includes('הושלם') ||
-          targetCol?.name.toLowerCase().includes('done') ||
-          (targetColId !== undefined && (targetColId % 100 === 4 || targetColId === 4));
+      const updatedMoving =
+        currentColId !== targetColumnId
+          ? applyTaskUpdate(movingTask, { column_id: targetColumnId, columnId: targetColumnId })
+          : { ...movingTask, version: movingTask.version + 1 };
 
-        if (targetColId !== undefined) {
-          if (isTargetDoneCol && !t.completed_at) {
-            const todayStr = new Date().toISOString().slice(0, 10);
-            completedPatch = { completed_at: todayStr, completedAt: todayStr };
-          } else if (!isTargetDoneCol && targetColId !== currentColId) {
-            // When leaving "הושלם", clear actual completion date automatically
-            completedPatch = { completed_at: null, completedAt: null };
-          }
+      // Recompute sort_order within target column of the same project
+      const colSiblings = prev
+        .filter(
+          (t) =>
+            t.id !== taskId &&
+            (t.project_id || t.projectId) === movingProjId &&
+            (t.column_id || t.columnId) === targetColumnId
+        )
+        .sort((a, b) => (a.sort_order ?? a.id) - (b.sort_order ?? b.id));
+
+      let insertIdx = colSiblings.length;
+      if (overTaskId !== undefined) {
+        const idx = colSiblings.findIndex((t) => t.id === overTaskId);
+        if (idx !== -1) insertIdx = idx;
+      }
+
+      const reordered = [...colSiblings];
+      reordered.splice(insertIdx, 0, updatedMoving);
+      const orderById = new Map<number, number>();
+      reordered.forEach((t, idx) => orderById.set(t.id, idx + 1));
+
+      return prev.map((t) => {
+        if (t.id === taskId) {
+          return { ...updatedMoving, sort_order: orderById.get(taskId) ?? updatedMoving.sort_order };
         }
-
-        // Subtask environment transition logic:
-        let subtasksPatch: Partial<Task> = {};
-        if (targetColId !== undefined && targetColId !== currentColId && !patch.subtasks && t.subtasks && t.subtasks.length > 0) {
-          // Task moving across columns/environments:
-          // 1. Save state of current column before leaving
-          // 2. If moving to "הושלם" (Completed): DO NOT reset! Retain verification state from previous column.
-          // 3. If moving between testing environments: restore past recorded state if exists, otherwise reset for fresh testing.
-          const updatedSubtasks: Subtask[] = t.subtasks.map((s) => {
-            const colMap: Record<number, boolean> = { ...(s.doneByColumn || {}) };
-            colMap[currentColId] = s.done;
-
-            const hasTargetState = Object.prototype.hasOwnProperty.call(colMap, targetColId);
-            let targetDone: boolean;
-
-            if (isTargetDoneCol) {
-              // When task reaches Completed ("הושלם"): NO NEED TO RESET!
-              targetDone = hasTargetState ? !!colMap[targetColId] : s.done;
-            } else {
-              targetDone = hasTargetState ? !!colMap[targetColId] : s.done;
-            }
-
-            colMap[targetColId] = targetDone;
-
-            return {
-              ...s,
-              done: targetDone,
-              doneByColumn: colMap,
-            };
-          });
-
-          const fromCol = columns.find((c) => c.id === currentColId)?.name || `עמודה ${currentColId}`;
-          const toCol = targetCol?.name || `עמודה ${targetColId}`;
-          const nowIso = new Date().toISOString();
-          const transitionMsg = isTargetDoneCol
-            ? `הועברה ל-"${toCol}" (משימה הושלמה, תת-המשימות נשמרו ללא איפוס)`
-            : `הועברה מ-"${fromCol}" ל-"${toCol}"`;
-          const histItem = {
-            id: Date.now(),
-            text: transitionMsg,
-            created_at: nowIso,
-            user_id: currentUser?.id,
-            user_display_name: currentUser?.name,
-          };
-
-          subtasksPatch = {
-            subtasks: updatedSubtasks,
-            history: [...(t.history || []), histItem as any],
-          };
-        } else if (patch.subtasks) {
-          // Direct subtasks edit/toggle: keep active column's doneByColumn in sync!
-          const activeColId = targetColId !== undefined ? targetColId : currentColId;
-          const syncedSubtasks: Subtask[] = patch.subtasks.map((s) => {
-            const colMap: Record<number, boolean> = { ...(s.doneByColumn || {}) };
-            colMap[activeColId] = s.done;
-            return {
-              ...s,
-              doneByColumn: colMap,
-            };
-          });
-          subtasksPatch = { subtasks: syncedSubtasks };
+        const nextOrder = orderById.get(t.id);
+        if (nextOrder !== undefined && nextOrder !== t.sort_order) {
+          return { ...t, sort_order: nextOrder };
         }
-
-        return { ...t, ...cleanPatch, ...completedPatch, ...subtasksPatch, version: t.version + 1 };
-      })
-    );
+        return t;
+      });
+    });
   };
 
   const handleDeleteTask = (id: number) => {
@@ -823,6 +1037,9 @@ export default function App() {
     status?: 'planned' | 'in_progress' | 'released' | 'archived';
   }) => {
     if (versionData.id) {
+      const oldVer = versions.find((v) => v.id === versionData.id);
+      const oldName = oldVer?.name?.trim();
+      const newName = versionData.name.trim();
       setVersions((prev) =>
         prev.map((v) =>
           v.id === versionData.id
@@ -830,6 +1047,15 @@ export default function App() {
             : v
         )
       );
+      if (oldName && newName && oldName !== newName) {
+        setTasks((prev) =>
+          prev.map((t) =>
+            (t.target_version || t.targetVersion)?.trim() === oldName
+              ? { ...t, target_version: newName, targetVersion: newName }
+              : t
+          )
+        );
+      }
     } else {
       const nextId = Math.max(0, ...versions.map((v) => v.id)) + 1;
       const newVer: ProjectVersion = {
@@ -1014,8 +1240,8 @@ export default function App() {
           searchQuery={globalSearch}
           onSearchChange={setGlobalSearch}
         >
-          {/* Switched User / Preview Mode Banner */}
-          {hostAdminUser && currentUser && currentUser.id !== hostAdminUser.id && (
+          {/* Switched User / Preview Mode Banner (Only visible when an .env-configured Admin is actively previewing another user) */}
+          {isEnvAdmin && previewUserId !== null && currentUser && loggedInUser && currentUser.id !== loggedInUser.id && (
             <div
               style={{
                 background: 'linear-gradient(90deg, #d97706, #b45309)',
@@ -1039,7 +1265,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => handleSelectUser(hostAdminUser)}
+                onClick={() => setPreviewUserId(null)}
                 style={{
                   background: '#ffffff',
                   color: '#92400e',
@@ -1052,7 +1278,7 @@ export default function App() {
                   boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
                 }}
               >
-                חזור לחשבון שלי ({hostAdminUser.name} - מנהל מערכת) ←
+                חזור לחשבון שלי ({loggedInUser.name} - מנהל מערכת) ←
               </button>
             </div>
           )}
@@ -1068,12 +1294,15 @@ export default function App() {
               columns={columns}
               users={users}
               versions={versions}
-              currentUserId={currentUserId}
+              currentUserId={effectiveUserId}
+              mineOnly={filterMineOnly}
+              onToggleMineOnly={() => setFilterMineOnly((prev) => !prev)}
               onCreateVersion={handleQuickCreateVersion}
               onOpenVersionManager={() => setIsVersionModalOpen(true)}
               onSelectTeam={handleSelectTeam}
               onSelectProject={handleSelectProject}
               onUpdateTask={handleUpdateTask}
+              onMoveTask={handleMoveTask}
               onDeleteTask={handleDeleteTask}
               onAddTask={handleAddTask}
             />
@@ -1084,6 +1313,10 @@ export default function App() {
             <AdminView
               users={users}
               teams={teams}
+              versions={versions}
+              tasks={tasks}
+              onSaveVersion={handleSaveVersion}
+              onDeleteVersion={handleDeleteVersion}
               onUpdateUserRole={handleUpdateUserRole}
               onAddUser={handleAddUser}
               onUpdateTeamMembers={handleUpdateTeamMembers}
@@ -1104,7 +1337,8 @@ export default function App() {
               columns={columns}
               users={users}
               versions={versions}
-              currentUserId={currentUserId}
+              currentUserId={effectiveUserId}
+              mineOnly={filterMineOnly}
               onCreateVersion={handleQuickCreateVersion}
               onOpenVersionManager={() => setIsVersionModalOpen(true)}
               onSelectProject={handleSelectProject}
@@ -1204,10 +1438,11 @@ export default function App() {
                 onToggleMineOnly={() => setFilterMineOnly((prev) => !prev)}
                 globalSearch={globalSearch}
                 versions={versions}
-                currentUserId={currentUserId}
+                currentUserId={effectiveUserId}
                 onCreateVersion={handleQuickCreateVersion}
                 onOpenVersionManager={() => setIsVersionModalOpen(true)}
                 onUpdateTask={handleUpdateTask}
+                onMoveTask={handleMoveTask}
                 onDeleteTask={handleDeleteTask}
                 onAddTask={handleAddTask}
                 onAddColumn={handleAddColumn}
@@ -1276,7 +1511,7 @@ export default function App() {
             teams={teams}
             projects={projects}
             versions={versions}
-            currentUserId={currentUserId}
+            currentUserId={effectiveUserId}
             onCreateVersion={handleQuickCreateVersion}
             projectId={currentProject?.id || projects[0]?.id || 1}
             teamId={currentTeam?.id || teams[0]?.id || 1}
@@ -1319,7 +1554,7 @@ export default function App() {
             currentUser={currentUser}
             allUsers={users}
             onNavigateAdmin={handleSelectAdmin}
-            onSwitchUser={handleSelectUser}
+            onSwitchUser={isEnvAdmin ? handlePreviewUser : undefined}
           />
 
           {/* Login / Device Identification Modal (First time on new computer) */}
@@ -1327,8 +1562,16 @@ export default function App() {
             isOpen={isLoginModalOpen}
             onClose={() => setIsLoginModalOpen(false)}
             users={users}
-            currentUserId={currentUserId}
-            onSelectUser={handleSelectUser}
+            currentUserId={effectiveUserId}
+            onSelectUser={(user) => {
+              setCurrentUserId(user.id);
+              const osUser = user.computer_username || user.computerUsername || user.computer_name || user.username || '';
+              try {
+                localStorage.setItem('jira_current_user_id', String(user.id));
+                localStorage.setItem('jira_local_computer_username', osUser);
+              } catch (e) {}
+              setIsLoginModalOpen(false);
+            }}
             onRegisterUser={handleRegisterUser}
           />
         </AppShell>

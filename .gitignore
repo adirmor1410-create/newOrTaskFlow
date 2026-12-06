@@ -26,6 +26,7 @@ dist-ssr/
 *.db-shm
 *.db.backup
 taskboard-data.json
+data/taskboard-data.json
 
 # Editor / IDE directories
 .vscode/
