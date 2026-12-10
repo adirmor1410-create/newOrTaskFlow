@@ -29,16 +29,23 @@ if (rawPath.endsWith('.json')) {
 }
 const dbFile = path.isAbsolute(rawPath) ? rawPath : path.resolve(ROOT_DIR, rawPath);
 
-// On-demand SQLite handle to avoid locking
-function withSqlite(fn) {
+// On-demand SQLite handle to avoid locking and respect legacy journal_mode (e.g. WAL)
+function withSqlite(fn, options = {}) {
   const dir = path.dirname(dbFile);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   const db = new DatabaseSync(dbFile);
   try {
-    db.exec('PRAGMA busy_timeout = 5000;');
-    db.exec('PRAGMA journal_mode = DELETE;');
+    db.exec('PRAGMA busy_timeout = 10000;');
+    if (options.write) {
+      // Preserve WAL if the legacy application already configured WAL; never force journal switches on reads
+      const row = db.prepare('PRAGMA journal_mode;').get();
+      const currentMode = String(row?.journal_mode || '').toLowerCase();
+      if (currentMode && currentMode !== 'wal' && currentMode !== 'delete') {
+        db.exec('PRAGMA journal_mode = DELETE;');
+      }
+    }
     return fn(db);
   } finally {
     try {
@@ -57,7 +64,7 @@ try {
   if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
     const rawJson = fs.readFileSync(legacyJsonPath, 'utf-8');
     const parsed = JSON.parse(rawJson);
-    withSqlite((db) => saveSnapshot(db, parsed));
+    withSqlite((db) => saveSnapshot(db, parsed, { isFullReset: true }, dbFile), { write: true });
     console.log(`[TaskBoard] Seeded DB from ${legacyJsonPath} to ${dbFile}`);
   }
 } catch (e) {
@@ -115,21 +122,23 @@ const server = http.createServer(async (req, res) => {
 
   // API 2: /api/storage (GET)
   if (urlPath === '/api/storage' && req.method === 'GET') {
+    if (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0) {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ empty: true }));
+      return;
+    }
     try {
-      if (fs.existsSync(dbFile)) {
-        const data = withSqlite((db) => readSnapshot(db));
-        if (data) {
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify(data));
-          return;
-        }
-      }
+      const data = withSqlite((db) => readSnapshot(db));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(data || { empty: true }));
+      return;
     } catch (e) {
       console.error('[TaskBoard SQLite] Error reading database:', e);
+      res.statusCode = 503;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'Database temporarily busy or unreadable', details: String(e) }));
+      return;
     }
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({}));
-    return;
   }
 
   // API 3: /api/storage (POST)
@@ -139,9 +148,14 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       try {
         const payload = JSON.parse(body);
-        const updatedAt = withSqlite((db) => saveSnapshot(db, payload));
+        const result = withSqlite(
+          (db) => saveSnapshot(db, payload, payload._syncMeta || null, dbFile),
+          { write: true }
+        );
+        const updatedAt = typeof result === 'string' ? result : result.updatedAt;
+        const snapshot = typeof result === 'object' && result ? result.snapshot : null;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile, updatedAt }));
+        res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile, updatedAt, snapshot }));
       } catch (err) {
         console.error('[TaskBoard SQLite] Error writing to database:', err);
         res.statusCode = 500;

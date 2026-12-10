@@ -56,7 +56,10 @@ import {
   hasPendingDiskSync,
   getLastConfirmedDiskTimestamp,
   setLastConfirmedDiskTimestamp,
+  setLastDiskSnapshot,
+  onMergedSnapshotFromSave,
   syncAllToDisk,
+  type DiskSnapshot,
 } from './api/storage';
 import { Milestone } from 'lucide-react';
 
@@ -184,6 +187,69 @@ export default function App() {
   // Multi-user Live Sync (Checks SQLite storage on server, polls every 5s and on window focus)
   const lastDiskSyncTimestampRef = useRef<string>('');
 
+  const applyAuthoritativeSnapshot = useCallback((diskData: DiskSnapshot) => {
+    if (diskData.updatedAt) {
+      lastDiskSyncTimestampRef.current = diskData.updatedAt;
+      setLastConfirmedDiskTimestamp(diskData.updatedAt);
+    }
+
+    const normalizedUsers = Array.isArray(diskData.users)
+      ? enforceAdminPrivileges(diskData.users)
+      : undefined;
+    const normalizedTasks = Array.isArray(diskData.tasks)
+      ? diskData.tasks.map(normalizeTask)
+      : undefined;
+
+    setLastDiskSnapshot({
+      users: normalizedUsers,
+      tasks: normalizedTasks,
+      projects: diskData.projects,
+      teams: diskData.teams,
+      columns: diskData.columns,
+      versions: diskData.versions,
+      updatedAt: diskData.updatedAt,
+    });
+
+    isApplyingRemoteSyncRef.current = true;
+    if (normalizedUsers) {
+      setUsers(normalizedUsers);
+      saveToLocalStorage(STORAGE_KEYS.USERS, normalizedUsers, { skipDiskSync: true });
+    }
+    if (normalizedTasks) {
+      setTasks(normalizedTasks);
+      saveToLocalStorage(STORAGE_KEYS.TASKS, normalizedTasks, { skipDiskSync: true });
+    }
+    if (Array.isArray(diskData.projects)) {
+      setProjects(diskData.projects);
+      saveToLocalStorage(STORAGE_KEYS.PROJECTS, diskData.projects, { skipDiskSync: true });
+    }
+    if (Array.isArray(diskData.teams)) {
+      setTeams(diskData.teams);
+      saveToLocalStorage(STORAGE_KEYS.TEAMS, diskData.teams, { skipDiskSync: true });
+    }
+    if (Array.isArray(diskData.columns)) {
+      setColumns(diskData.columns);
+      saveToLocalStorage(STORAGE_KEYS.COLUMNS, diskData.columns, { skipDiskSync: true });
+    }
+    if (Array.isArray(diskData.versions)) {
+      setVersions(diskData.versions);
+      saveToLocalStorage(STORAGE_KEYS.VERSIONS, diskData.versions, { skipDiskSync: true });
+    }
+    markDiskHydrated();
+    queueMicrotask(() => {
+      isApplyingRemoteSyncRef.current = false;
+    });
+  }, []);
+
+  useEffect(() => {
+    onMergedSnapshotFromSave((mergedSnapshot) => {
+      applyAuthoritativeSnapshot(mergedSnapshot);
+    });
+    return () => {
+      onMergedSnapshotFromSave(null);
+    };
+  }, [applyAuthoritativeSnapshot]);
+
   const syncLatestFromDisk = useCallback(() => {
     // Do not overwrite local unsaved edits while a local sync is queued/in-flight
     if (hasPendingDiskSync()) return;
@@ -191,13 +257,18 @@ export default function App() {
     fetch('/api/storage')
       .then((res) => (res.ok ? res.json() : null))
       .then((diskData) => {
+        // Never mark hydrated on HTTP/network error — prevents overwriting shared DB with local mock data
         if (!diskData) {
+          return;
+        }
+        // Genuine brand-new empty DB file
+        if (diskData.empty) {
+          setLastDiskSnapshot(null);
           markDiskHydrated();
           return;
         }
         // Re-check after async fetch in case user edited while request was in-flight
         if (hasPendingDiskSync()) {
-          markDiskHydrated();
           return;
         }
 
@@ -211,47 +282,13 @@ export default function App() {
           markDiskHydrated();
           return;
         }
-        if (diskData.updatedAt) {
-          lastDiskSyncTimestampRef.current = diskData.updatedAt;
-          setLastConfirmedDiskTimestamp(diskData.updatedAt);
-        }
 
-        isApplyingRemoteSyncRef.current = true;
-        if (Array.isArray(diskData.users)) {
-          const enforced = enforceAdminPrivileges(diskData.users);
-          setUsers(enforced);
-          saveToLocalStorage(STORAGE_KEYS.USERS, enforced, { skipDiskSync: true });
-        }
-        if (Array.isArray(diskData.tasks)) {
-          const normalized = diskData.tasks.map(normalizeTask);
-          setTasks(normalized);
-          saveToLocalStorage(STORAGE_KEYS.TASKS, normalized, { skipDiskSync: true });
-        }
-        if (Array.isArray(diskData.projects)) {
-          setProjects(diskData.projects);
-          saveToLocalStorage(STORAGE_KEYS.PROJECTS, diskData.projects, { skipDiskSync: true });
-        }
-        if (Array.isArray(diskData.teams)) {
-          setTeams(diskData.teams);
-          saveToLocalStorage(STORAGE_KEYS.TEAMS, diskData.teams, { skipDiskSync: true });
-        }
-        if (Array.isArray(diskData.columns)) {
-          setColumns(diskData.columns);
-          saveToLocalStorage(STORAGE_KEYS.COLUMNS, diskData.columns, { skipDiskSync: true });
-        }
-        if (Array.isArray(diskData.versions)) {
-          setVersions(diskData.versions);
-          saveToLocalStorage(STORAGE_KEYS.VERSIONS, diskData.versions, { skipDiskSync: true });
-        }
-        markDiskHydrated();
-        queueMicrotask(() => {
-          isApplyingRemoteSyncRef.current = false;
-        });
+        applyAuthoritativeSnapshot(diskData);
       })
       .catch(() => {
-        markDiskHydrated();
+        // Keep unhydrated until disk can be reached safely; retry on next poll
       });
-  }, []);
+  }, [applyAuthoritativeSnapshot]);
 
   useEffect(() => {
     syncLatestFromDisk();

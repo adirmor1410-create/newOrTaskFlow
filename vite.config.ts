@@ -39,19 +39,23 @@ export default defineConfig(async ({ mode }) => {
   /**
    * Helper function: opens the SQLite database file ON DEMAND for each read or write,
    * executes the operation, and IMMEDIATELY closes the connection in a finally block.
-   * This guarantees that no process or user holds a persistent file lock on the .db file.
+   * Respects existing WAL mode if a legacy server uses WAL, and never mutates journal_mode on reads.
    */
-  function withSqlite<T>(fn: (db: any) => T): T {
+  function withSqlite<T>(fn: (db: any) => T, options: { write?: boolean } = {}): T {
     const dir = path.dirname(dbFile);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
     const db = new DatabaseSync(dbFile);
     try {
-      // Wait up to 5000ms if another process is briefly writing
-      db.exec('PRAGMA busy_timeout = 5000;');
-      // Using DELETE journal mode ensures all data stays in .db and temporary rollback locks are released on close
-      db.exec('PRAGMA journal_mode = DELETE;');
+      db.exec('PRAGMA busy_timeout = 10000;');
+      if (options.write) {
+        const row = db.prepare('PRAGMA journal_mode;').get() as any;
+        const currentMode = String(row?.journal_mode || '').toLowerCase();
+        if (currentMode && currentMode !== 'wal' && currentMode !== 'delete') {
+          db.exec('PRAGMA journal_mode = DELETE;');
+        }
+      }
       return fn(db);
     } finally {
       try {
@@ -70,9 +74,12 @@ export default defineConfig(async ({ mode }) => {
     if (fs.existsSync(legacyJsonPath) && (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0)) {
       const rawJson = fs.readFileSync(legacyJsonPath, 'utf-8');
       const parsedJson = JSON.parse(rawJson);
-      withSqlite((db) => {
-        saveSnapshot(db, parsedJson);
-      });
+      withSqlite(
+        (db) => {
+          saveSnapshot(db, parsedJson, { isFullReset: true }, dbFile);
+        },
+        { write: true }
+      );
       console.log(`[TaskBoard SQLite] Seeded DB from ${legacyJsonPath} to ${dbFile}`);
     }
   } catch (migErr) {
@@ -98,21 +105,23 @@ export default defineConfig(async ({ mode }) => {
           }
 
           if (req.url === '/api/storage' && req.method === 'GET') {
+            if (!fs.existsSync(dbFile) || fs.statSync(dbFile).size === 0) {
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ empty: true }));
+              return;
+            }
             try {
-              if (fs.existsSync(dbFile)) {
-                const data = withSqlite((db) => readSnapshot(db));
-                if (data) {
-                  res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify(data));
-                  return;
-                }
-              }
+              const data = withSqlite((db) => readSnapshot(db));
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(data || { empty: true }));
+              return;
             } catch (e) {
               console.error('[TaskBoard SQLite] Error reading database:', e);
+              res.statusCode = 503;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Database temporarily busy or unreadable', details: String(e) }));
+              return;
             }
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({}));
-            return;
           }
 
           if (req.url === '/api/storage' && req.method === 'POST') {
@@ -123,9 +132,14 @@ export default defineConfig(async ({ mode }) => {
             req.on('end', async () => {
               try {
                 const payload = JSON.parse(body);
-                const updatedAt = withSqlite((db) => saveSnapshot(db, payload));
+                const result: any = withSqlite(
+                  (db) => saveSnapshot(db, payload, payload._syncMeta || null, dbFile),
+                  { write: true }
+                );
+                const updatedAt = typeof result === 'string' ? result : result.updatedAt;
+                const snapshot = typeof result === 'object' && result ? result.snapshot : null;
                 res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile, updatedAt }));
+                res.end(JSON.stringify({ success: true, engine: 'sqlite', filePath: dbFile, updatedAt, snapshot }));
               } catch (err: any) {
                 console.error('[TaskBoard SQLite] Error writing to database:', err);
                 res.statusCode = 500;
@@ -137,18 +151,27 @@ export default defineConfig(async ({ mode }) => {
 
           if (req.url === '/api/shutdown' && req.method === 'POST') {
             let body = '';
-            req.on('data', (chunk: any) => { body += chunk; });
+            req.on('data', (chunk: any) => {
+              body += chunk;
+            });
             req.on('end', async () => {
               let payload: any = {};
-              try { payload = JSON.parse(body); } catch(e) {}
+              try {
+                payload = JSON.parse(body);
+              } catch (e) {}
               const seconds = Number(payload.restartAfterSeconds) || 0;
 
               res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({
-                success: true,
-                restartAfterSeconds: seconds > 0 ? seconds : null,
-                message: seconds > 0 ? `השרת נסגר ויופעל מחדש אוטומטית בעוד ${Math.round(seconds / 60)} דקות` : 'השרת נסגר בהצלחה'
-              }));
+              res.end(
+                JSON.stringify({
+                  success: true,
+                  restartAfterSeconds: seconds > 0 ? seconds : null,
+                  message:
+                    seconds > 0
+                      ? `השרת נסגר ויופעל מחדש אוטומטית בעוד ${Math.round(seconds / 60)} דקות`
+                      : 'השרת נסגר בהצלחה',
+                })
+              );
 
               if (seconds > 0) {
                 console.log(`[TaskBoard] Scheduled auto-restart in ${seconds}s (${Math.round(seconds / 60)}m)...`);
@@ -158,12 +181,14 @@ export default defineConfig(async ({ mode }) => {
                 const psCmd = `Start-Sleep -Seconds ${seconds}; Set-Location -LiteralPath '${projectDir.replace(/'/g, "''")}'; Start-Process -FilePath 'cmd.exe' -ArgumentList '/c scripts\\start-taskboard.bat'`;
                 spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Minimized', '-Command', psCmd], {
                   detached: true,
-                  stdio: 'ignore'
+                  stdio: 'ignore',
                 }).unref();
               }
 
               console.log('[TaskBoard] Closing server for everyone...');
-              setTimeout(() => { process.exit(0); }, 300);
+              setTimeout(() => {
+                process.exit(0);
+              }, 300);
             });
             return;
           }
